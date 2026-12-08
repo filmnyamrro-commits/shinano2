@@ -1,0 +1,6 @@
+{
+  "name": "Science Cycling Challenge",
+  "description": "Realistic 3D science bicycle racing game featuring international football club jerseys, cyclist customization, five racing environments, and timed science quiz turbo boosts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
