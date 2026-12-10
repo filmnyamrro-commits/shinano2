@@ -1,463 +1,444 @@
 import * as THREE from 'three';
 import { CyclistCustomization, FootballClub } from '../types/game';
-import { BikeAndCyclistRig, getVisorAppearance } from './BikeAndCyclistBuilder';
+import {
+  BikeAndCyclistRig,
+  getTireCompoundColor,
+  getVisorAppearance,
+} from './BikeAndCyclistBuilder';
 import {
   createCarbonWeaveTexture,
   createContactShadowTexture,
-  createF1DashTexture,
   createJerseyTexture,
 } from './textures';
 
-function createHullDeckProfile(): THREE.ExtrudeGeometry {
-  // Side-elevation silhouette of an offshore racing powerboat (+X -> +Z forward after rotateY)
+function createHullProfileGeo(length: number, width: number, height: number): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
-  shape.moveTo(-1.68, 0.14); // Transom stern bottom
-  shape.lineTo(0.85, 0.12); // Flat planing keel pad
-  shape.lineTo(1.88, 0.24); // Bow deadrise sweep
-  shape.lineTo(2.42, 0.44); // Razor bow nose tip
-  shape.quadraticCurveTo(2.36, 0.52, 1.95, 0.56); // Sleek foredeck nose bevel
-  shape.lineTo(0.55, 0.62); // Foredeck rise to cockpit cowl
-  shape.lineTo(0.05, 0.64); // Cockpit opening rim
-  shape.lineTo(-0.46, 0.72); // Aero headrest fairing crest
-  shape.quadraticCurveTo(-1.05, 0.69, -1.66, 0.52); // Rear twin-engine sunpad cowling
-  shape.lineTo(-1.72, 0.22);
-  shape.closePath();
+  const hw = width * 0.5;
+  const hl = length * 0.5;
+  shape.moveTo(0, hl + 0.35);
+  shape.quadraticCurveTo(hw * 0.88, hl * 0.52, hw, -hl * 0.25);
+  shape.lineTo(hw * 0.92, -hl);
+  shape.lineTo(-hw * 0.92, -hl);
+  shape.lineTo(-hw, -hl * 0.25);
+  shape.quadraticCurveTo(-hw * 0.88, hl * 0.52, 0, hl + 0.35);
 
   const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.98,
+    depth: height,
     bevelEnabled: true,
-    bevelThickness: 0.08,
-    bevelSize: 0.055,
-    bevelSegments: 4,
-    curveSegments: 18,
+    bevelThickness: 0.055,
+    bevelSize: 0.045,
+    bevelSegments: 2,
+    curveSegments: 14,
   });
-  geo.translate(0, 0, -0.49);
-  geo.rotateY(-Math.PI / 2);
+  geo.rotateX(-Math.PI / 2);
+  geo.computeVertexNormals();
   return geo;
 }
 
-function createBowFairingGeometry(): THREE.ExtrudeGeometry {
-  // Narrow tapered nose cone extending forward into a sharp V-prow
-  const shape = new THREE.Shape();
-  shape.moveTo(0.45, 0.15);
-  shape.lineTo(2.58, 0.45);
-  shape.lineTo(2.25, 0.53);
-  shape.lineTo(0.45, 0.63);
-  shape.closePath();
+function createPropeller(chromeMat: THREE.Material, hubMat: THREE.Material): THREE.Group {
+  const prop = new THREE.Group();
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.036, 0.14, 12), hubMat);
+  hub.rotation.x = Math.PI / 2;
+  prop.add(hub);
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.44,
-    bevelEnabled: true,
-    bevelThickness: 0.06,
-    bevelSize: 0.04,
-    bevelSegments: 3,
-    curveSegments: 12,
-  });
-  geo.translate(0, 0, -0.22);
-  geo.rotateY(-Math.PI / 2);
-  return geo;
-}
-
-function createSponsonGeometry(): THREE.ExtrudeGeometry {
-  // Side catamaran sponson / chine pod along port & starboard flanks
-  const shape = new THREE.Shape();
-  shape.moveTo(-1.62, 0.13);
-  shape.lineTo(1.22, 0.14);
-  shape.quadraticCurveTo(1.52, 0.26, 1.24, 0.36);
-  shape.lineTo(-1.58, 0.39);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.24,
-    bevelEnabled: true,
-    bevelThickness: 0.035,
-    bevelSize: 0.025,
-    bevelSegments: 3,
-    curveSegments: 12,
-  });
-  geo.translate(0, 0, -0.12);
-  geo.rotateY(-Math.PI / 2);
-  return geo;
+  const bladeGeo = new THREE.BoxGeometry(0.022, 0.14, 0.068);
+  for (let i = 0; i < 3; i++) {
+    const arm = new THREE.Group();
+    arm.rotation.z = (i / 3) * Math.PI * 2;
+    const blade = new THREE.Mesh(bladeGeo, chromeMat);
+    blade.position.set(0, 0.09, 0);
+    blade.rotation.y = 0.42;
+    arm.add(blade);
+    prop.add(arm);
+  }
+  return prop;
 }
 
 export function buildSpeedboat(
-  custom: CyclistCustomization,
-  club: FootballClub,
-  raceNumber = '01',
+  initialCustom: CyclistCustomization,
+  initialClub: FootballClub,
+  raceNumber: string,
   maxAnisotropy = 4
 ): BikeAndCyclistRig {
   const root = new THREE.Group();
   const boatGroup = new THREE.Group();
   root.add(boatGroup);
 
-  const primaryHex = custom.useClubColors ? club.primaryColor : custom.jerseyPrimary;
-  const secondaryHex = custom.useClubColors ? club.secondaryColor : custom.jerseySecondary;
-  const accentHex = custom.useClubColors ? club.accentColor : custom.jerseyAccent;
-  let currentRaceNumber = (custom.raceNumber || raceNumber).slice(0, 3);
-
+  // Ground / Water Contact Shadow
   const shadowTex = createContactShadowTexture();
-  let liveryTex = createJerseyTexture({
-    primary: primaryHex,
-    secondary: secondaryHex,
-    accent: accentHex,
-    pattern: custom.useClubColors ? club.pattern : custom.jerseyPattern,
-    clubCode: club.shortCode,
-    raceNumber: currentRaceNumber,
-    maxAnisotropy,
-  });
-  const carbonTex = createCarbonWeaveTexture();
-  const dashTex = createF1DashTexture();
-
-  // Soft water shadow & whitewater wake contact plane underneath the hull
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
     transparent: true,
     opacity: 0.52,
     depthWrite: false,
   });
-  const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 5.2), shadowMat);
+  const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 4.4), shadowMat);
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, 0.02, 0.15);
-  root.add(contactShadow);
+  contactShadow.position.set(0, 0.015, 0.05);
+  boatGroup.add(contactShadow);
 
-  // Materials
-  const frameMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(primaryHex),
-    metalness: 0.35,
-    roughness: 0.16,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+  const primaryHex = initialCustom.useClubColors ? initialClub.primaryColor : initialCustom.bikeColor;
+  const secondaryHex = initialCustom.useClubColors
+    ? initialClub.secondaryColor
+    : initialCustom.jerseySecondary;
+  const accentHex = initialCustom.useClubColors
+    ? initialClub.accentColor
+    : initialCustom.jerseyAccent;
+  let currentRaceNumber = (initialCustom.raceNumber || raceNumber).slice(0, 3);
+
+  const carbonTex = createCarbonWeaveTexture(maxAnisotropy);
+  const carbonMat = new THREE.MeshPhysicalMaterial({
+    color: 0x161b24,
+    normalMap: carbonTex,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughness: 0.36,
+    metalness: 0.25,
+    clearcoat: 0.55,
   });
-  const hullBottomMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
+
+  const hullMat = new THREE.MeshPhysicalMaterial({
+    color: primaryHex,
+    roughness: 0.2,
+    metalness: 0.18,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.1,
+  });
+
+  const secondaryMat = new THREE.MeshPhysicalMaterial({
+    color: secondaryHex,
+    roughness: 0.24,
+    metalness: 0.15,
+    clearcoat: 0.85,
+  });
+
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 0.22,
+    roughness: 0.3,
+    metalness: 0.25,
+  });
+
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: initialCustom.rimColor || '#1e2430',
     roughness: 0.28,
-    metalness: 0.35,
+    metalness: 0.72,
+  });
+
+  const stripeColor = getTireCompoundColor(initialCustom.tireCompound, accentHex);
+  const hydroStripeMat = new THREE.MeshStandardMaterial({
+    color: stripeColor,
+    emissive: stripeColor,
+    emissiveIntensity: 0.28,
+    roughness: 0.3,
+  });
+
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.16,
+    metalness: 0.92,
+  });
+
+  let liveryTex = createJerseyTexture({
+    primary: primaryHex,
+    secondary: secondaryHex,
+    accent: accentHex,
+    pattern: initialCustom.useClubColors ? initialClub.pattern : initialCustom.jerseyPattern,
+    clubCode: initialClub.shortCode,
+    raceNumber: currentRaceNumber,
+    maxAnisotropy,
   });
   const liveryMat = new THREE.MeshStandardMaterial({
     map: liveryTex,
-    roughness: 0.25,
-    metalness: 0.22,
+    roughness: 0.36,
+    metalness: 0.1,
   });
-  const carbonMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    map: carbonTex,
-    roughness: 0.4,
-    metalness: 0.32,
-  });
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(custom.rimColor || accentHex),
-    metalness: 0.85,
-    roughness: 0.18,
-  });
+
   const helmetMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(custom.helmetColor || '#ffffff'),
-    metalness: 0.22,
-    roughness: 0.16,
-    clearcoat: 0.9,
+    color: initialCustom.helmetColor,
+    roughness: 0.18,
+    metalness: 0.25,
+    clearcoat: 0.95,
   });
-  const jerseyMat = new THREE.MeshStandardMaterial({
-    map: liveryTex,
-    roughness: 0.55,
+
+  const visorInit = getVisorAppearance(initialCustom.visorStyle);
+  const visorMat = new THREE.MeshPhysicalMaterial({
+    color: visorInit.color,
+    roughness: 0.08,
+    metalness: visorInit.metalness * 0.55,
+    iridescence: visorInit.iridescence * 0.45,
+    transparent: visorInit.opacity < 1,
+    opacity: visorInit.opacity,
+    clearcoat: 1.0,
   });
+
+  const canopyGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0b1628,
+    roughness: 0.08,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0.84,
+    clearcoat: 1.0,
+  });
+
   const shortsMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(custom.shortsColor || '#0f172a'),
-    roughness: 0.7,
+    color: initialCustom.shortsColor,
+    roughness: 0.72,
   });
   const shoesMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(custom.shoesColor || '#f8fafc'),
-    roughness: 0.5,
+    color: initialCustom.shoesColor,
+    roughness: 0.58,
   });
   const glovesMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(custom.glovesColor || accentHex),
-    roughness: 0.5,
+    color: initialCustom.glovesColor,
+    roughness: 0.55,
   });
 
-  const visorApp = getVisorAppearance(custom.visorStyle);
-  const visorMat = new THREE.MeshPhysicalMaterial({
-    color: visorApp.color,
-    metalness: visorApp.metalness * 0.55,
-    roughness: 0.08,
-    clearcoat: 1.0,
-    iridescence: visorApp.iridescence * 0.4,
-    transparent: visorApp.opacity < 1,
-    opacity: visorApp.opacity,
-  });
-  const canopyMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0c4a6e,
-    metalness: 0.25,
-    roughness: 0.06,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.72,
-  });
-
-  // 1. Main Sculpted Racing Hull + Tapered Bow Prow
-  const mainHull = new THREE.Mesh(createHullDeckProfile(), frameMat);
+  // 1. Main Sculpted Catamaran Hull & Pointed Bow (+Z forward)
+  const mainHull = new THREE.Mesh(createHullProfileGeo(3.25, 1.48, 0.3), hullMat);
+  mainHull.position.set(0, 0.12, 0.08);
   mainHull.castShadow = true;
   mainHull.receiveShadow = true;
   boatGroup.add(mainHull);
 
-  const bowProw = new THREE.Mesh(createBowFairingGeometry(), frameMat);
-  bowProw.castShadow = true;
-  boatGroup.add(bowProw);
+  // Upper Deck Livery Cowling & Race Number Plate
+  const upperDeck = new THREE.Mesh(createHullProfileGeo(2.6, 1.08, 0.16), liveryMat);
+  upperDeck.position.set(0, 0.41, 0.14);
+  upperDeck.castShadow = true;
+  boatGroup.add(upperDeck);
 
-  // Lower dark V-keel & chine rails
-  const keelMesh = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 3.65), hullBottomMat);
-  keelMesh.position.set(0, 0.11, 0.2);
-  boatGroup.add(keelMesh);
+  // Bow Splitter Nose Tip
+  const bowTip = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.65, 10), accentMat);
+  bowTip.rotation.x = Math.PI / 2;
+  bowTip.scale.set(1.25, 1.0, 0.45);
+  bowTip.position.set(0, 0.25, 2.02);
+  bowTip.castShadow = true;
+  boatGroup.add(bowTip);
 
-  // Side catamaran sponsons (port & starboard)
-  const leftSponson = new THREE.Mesh(createSponsonGeometry(), liveryMat);
-  leftSponson.position.set(-0.56, 0, 0);
-  leftSponson.castShadow = true;
-  boatGroup.add(leftSponson);
+  // 2. Dual Catamaran Sponsons + Wave-Piercing Hydro Stripes
+  [-0.64, 0.64].forEach((sx) => {
+    const sponson = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 3.1), secondaryMat);
+    sponson.position.set(sx, 0.19, -0.02);
+    sponson.castShadow = true;
+    boatGroup.add(sponson);
 
-  const rightSponson = new THREE.Mesh(createSponsonGeometry(), liveryMat);
-  rightSponson.position.set(0.56, 0, 0);
-  rightSponson.castShadow = true;
-  boatGroup.add(rightSponson);
+    const sponsonNose = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.68, 8), secondaryMat);
+    sponsonNose.rotation.x = Math.PI / 2;
+    sponsonNose.position.set(sx, 0.19, 1.86);
+    sponsonNose.castShadow = true;
+    boatGroup.add(sponsonNose);
 
-  // Rub-rail metallic accents along sponsons
-  [-0.7, 0.7].forEach((xSide) => {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.055, 2.72), rimMat);
-    rail.position.set(xSide, 0.28, -0.15);
-    boatGroup.add(rail);
+    const hullStripe = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, 2.95), hydroStripeMat);
+    hullStripe.position.set(sx + (sx > 0 ? 0.16 : -0.16), 0.26, 0.05);
+    boatGroup.add(hullStripe);
+
+    const sideStabilizer = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.04, 0.88), carbonMat);
+    sideStabilizer.position.set(sx + (sx > 0 ? 0.14 : -0.14), 0.34, -0.45);
+    sideStabilizer.rotation.z = sx > 0 ? -0.18 : 0.18;
+    boatGroup.add(sideStabilizer);
   });
 
-  // Top racing deck livery hood + rear engine hatch stripe
-  const foreDeckPanel = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.045, 1.52), liveryMat);
-  foreDeckPanel.position.set(0, 0.62, 1.05);
-  foreDeckPanel.rotation.x = 0.05;
-  boatGroup.add(foreDeckPanel);
+  // 3. Aero Rear Deck Wing & Intake Scoop (-Z)
+  const wingPylonL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.26), carbonMat);
+  wingPylonL.position.set(-0.46, 0.68, -1.24);
+  boatGroup.add(wingPylonL);
 
-  const engineHatch = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 1.05), liveryMat);
-  engineHatch.position.set(0, 0.66, -1.04);
-  engineHatch.rotation.x = -0.11;
-  boatGroup.add(engineHatch);
+  const wingPylonR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.26), carbonMat);
+  wingPylonR.position.set(0.46, 0.68, -1.24);
+  boatGroup.add(wingPylonR);
 
-  // Twin rear stabilizer fins on the cowling
-  [-0.38, 0.38].forEach((xSide) => {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.72), rimMat);
-    fin.position.set(xSide, 0.73, -1.28);
-    fin.rotation.z = xSide < 0 ? 0.16 : -0.16;
-    boatGroup.add(fin);
+  const rearWing = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.045, 0.32), secondaryMat);
+  rearWing.position.set(0, 0.88, -1.28);
+  rearWing.rotation.x = 0.12;
+  rearWing.castShadow = true;
+  boatGroup.add(rearWing);
+
+  [-0.72, 0.72].forEach((ex) => {
+    const endplate = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.26, 0.42), accentMat);
+    endplate.position.set(ex, 0.85, -1.28);
+    endplate.castShadow = true;
+    boatGroup.add(endplate);
   });
 
-  // 2. Wraparound Aero Canopy / Windshield & Cockpit Tub
-  const cockpitTub = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.22, 0.85), carbonMat);
-  cockpitTub.position.set(0, 0.56, -0.14);
+  const airIntake = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.62), hullMat);
+  airIntake.position.set(0, 0.65, -0.68);
+  airIntake.castShadow = true;
+  boatGroup.add(airIntake);
+
+  // 4. Open Fighter Cockpit, Windscreen, Pilot & Helm
+  const cockpitTub = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.78), carbonMat);
+  cockpitTub.position.set(0, 0.56, 0.06);
   boatGroup.add(cockpitTub);
 
-  const windshield = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.42, 0.48, 0.44, 24, 1, true, -Math.PI * 0.46, Math.PI * 0.92),
-    canopyMat
+  const windscreen = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.38, 0.24, 16, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
+    canopyGlassMat
   );
-  windshield.position.set(0, 0.75, 0.18);
-  windshield.rotation.x = 0.42;
-  boatGroup.add(windshield);
+  windscreen.position.set(0, 0.69, 0.28);
+  windscreen.rotation.x = 0.45;
+  boatGroup.add(windscreen);
 
-  const canopyArch = new THREE.Mesh(
-    new THREE.TorusGeometry(0.45, 0.032, 10, 24, Math.PI),
-    carbonMat
+  const pilotShoulders = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.095, 0.2, 8, 14),
+    liveryMat
   );
-  canopyArch.position.set(0, 0.67, 0.06);
-  canopyArch.rotation.x = 0.35;
-  boatGroup.add(canopyArch);
-
-  // Digital marine helm dash + steering wheel
-  const dashPanel = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.14, 0.06),
-    new THREE.MeshBasicMaterial({ map: dashTex })
-  );
-  dashPanel.position.set(0, 0.71, 0.22);
-  dashPanel.rotation.x = -0.35;
-  boatGroup.add(dashPanel);
-
-  const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(0, 0.69, 0.14);
-  steeringWheel.rotation.x = -0.3;
-  const helmRim = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 10, 24), rimMat);
-  const helmHub = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.04, 12), carbonMat);
-  helmHub.rotation.x = Math.PI / 2;
-  const helmSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.02, 0.018), carbonMat);
-  steeringWheel.add(helmRim, helmHub, helmSpoke);
-  boatGroup.add(steeringWheel);
-
-  // 3. Cockpit Pilot (Head, Visor, Shoulders, Hands on Wheel)
-  const torsoGroup = new THREE.Group();
-  torsoGroup.position.set(0, 0.64, -0.18);
-  boatGroup.add(torsoGroup);
-
-  const pilotShoulders = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.24), jerseyMat);
-  pilotShoulders.position.set(0, 0.08, 0);
-  torsoGroup.add(pilotShoulders);
-
-  [-0.2, 0.2].forEach((xSide) => {
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.038, 0.32, 10), jerseyMat);
-    arm.position.set(xSide * 0.75, 0.05, 0.15);
-    arm.rotation.x = Math.PI / 2.4;
-    arm.rotation.z = xSide < 0 ? -0.25 : 0.25;
-    torsoGroup.add(arm);
-
-    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 10), glovesMat);
-    glove.position.set(xSide * 0.48, 0.04, 0.28);
-    torsoGroup.add(glove);
-  });
+  pilotShoulders.rotation.z = Math.PI / 2;
+  pilotShoulders.position.set(0, 0.63, -0.02);
+  boatGroup.add(pilotShoulders);
 
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.31, -0.02);
-  torsoGroup.add(headGroup);
+  headGroup.position.set(0, 0.78, 0.02);
+  const initScale = 0.95 + (THREE.MathUtils.clamp(initialCustom.riderScale || 1, 0.9, 1.15) - 1) * 0.5;
+  headGroup.scale.setScalar(initScale);
+  boatGroup.add(headGroup);
 
-  const helmetShell = new THREE.Mesh(new THREE.SphereGeometry(0.165, 20, 16), helmetMat);
-  helmetShell.scale.set(0.94, 0.96, 1.12);
-  helmetShell.castShadow = true;
-  headGroup.add(helmetShell);
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.14, 24, 18), helmetMat);
+  helmet.scale.set(0.95, 0.96, 1.12);
+  helmet.castShadow = true;
+  headGroup.add(helmet);
 
-  const visorMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.156, 18, 12, -Math.PI * 0.38, Math.PI * 0.76, Math.PI * 0.28, Math.PI * 0.35),
+  const visor = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.134, 0.134, 0.06, 22, 1, true, -Math.PI * 0.36, Math.PI * 0.72),
     visorMat
   );
-  visorMesh.rotation.y = Math.PI / 2;
-  visorMesh.position.set(0, 0.01, 0.035);
-  headGroup.add(visorMesh);
+  visor.position.set(0, 0.014, 0.018);
+  headGroup.add(visor);
 
-  // 4. Twin Rear Outboard Racing Motors + Spinning Props + Boost Water Jets
-  const outboardPivot = new THREE.Group();
-  outboardPivot.position.set(0, 0.42, -1.72);
-  boatGroup.add(outboardPivot);
+  const helmGroup = new THREE.Group();
+  helmGroup.position.set(0, 0.66, 0.24);
+  helmGroup.rotation.x = -0.35;
+  boatGroup.add(helmGroup);
 
-  const propSpinLeft = new THREE.Group();
-  const propSpinRight = new THREE.Group();
-  const boostJetCones: THREE.Mesh[] = [];
+  const helmWheel = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.018, 8, 18), glovesMat);
+  helmGroup.add(helmWheel);
+
+  // 5. Twin Rear Outboard / Turbine Drives, Rudder Assembly & Spinning Propellers
+  const frontSteerGroup = new THREE.Group();
+  frontSteerGroup.position.set(0, 0.26, -1.62);
+  boatGroup.add(frontSteerGroup);
+
+  const propLeftSpin = createPropeller(chromeMat, trimMat);
+  propLeftSpin.position.set(-0.34, -0.1, -0.2);
+  frontSteerGroup.add(propLeftSpin);
+
+  const propRightSpin = createPropeller(chromeMat, trimMat);
+  propRightSpin.position.set(0.34, -0.1, -0.2);
+  frontSteerGroup.add(propRightSpin);
+
+  const tailLightMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.1,
+    roughness: 0.2,
+  });
+
+  [-0.34, 0.34].forEach((px) => {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.36, 0.44), hullMat);
+    pod.position.set(px, 0.16, 0);
+    pod.castShadow = true;
+    frontSteerGroup.add(pod);
+
+    const lowerUnit = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.32, 0.26), trimMat);
+    lowerUnit.position.set(px, -0.06, -0.02);
+    frontSteerGroup.add(lowerUnit);
+
+    const rudderBlade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.24, 0.18), chromeMat);
+    rudderBlade.position.set(px, -0.14, -0.12);
+    frontSteerGroup.add(rudderBlade);
+
+    const exhaustRing = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 0.14, 14), chromeMat);
+    exhaustRing.rotation.x = Math.PI / 2;
+    exhaustRing.position.set(px, 0.14, -0.22);
+    frontSteerGroup.add(exhaustRing);
+  });
+
+  const sternBeacon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.05), tailLightMat);
+  sternBeacon.position.set(0, 0.52, -1.52);
+  boatGroup.add(sternBeacon);
+
+  // 6. Hydro-Jet Boost Wake Glow Cones
+  const boostGlowGeo = new THREE.ConeGeometry(0.56, 1.55, 18, 1, true);
+  boostGlowGeo.rotateX(-Math.PI / 2);
   const boostGlowMat = new THREE.MeshBasicMaterial({
-    color: 0x22d3ee,
+    color: 0x38bdf8,
     transparent: true,
-    opacity: 0,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
     blending: THREE.AdditiveBlending,
-    depthWrite: false,
   });
+  const boostGlowMesh = new THREE.Mesh(boostGlowGeo, boostGlowMat);
+  boostGlowMesh.position.set(0, 0.28, -2.28);
+  boatGroup.add(boostGlowMesh);
 
-  [-0.26, 0.26].forEach((xOff, idx) => {
-    const motorPod = new THREE.Group();
-    motorPod.position.set(xOff, 0, 0);
-
-    const cowling = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.32, 0.36), frameMat);
-    cowling.position.set(0, 0.12, -0.08);
-    cowling.castShadow = true;
-    motorPod.add(cowling);
-
-    const cowlStripe = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.08, 0.37), rimMat);
-    cowlStripe.position.set(0, 0.2, -0.08);
-    motorPod.add(cowlStripe);
-
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.38, 0.16), hullBottomMat);
-    leg.position.set(0, -0.18, -0.06);
-    motorPod.add(leg);
-
-    const torpedo = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.04, 0.24, 12), rimMat);
-    torpedo.rotation.x = Math.PI / 2;
-    torpedo.position.set(0, -0.34, -0.08);
-    motorPod.add(torpedo);
-
-    const propSpin = idx === 0 ? propSpinLeft : propSpinRight;
-    propSpin.position.set(0, -0.34, -0.22);
-    for (let b = 0; b < 3; b++) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.14, 0.025), rimMat);
-      blade.rotation.z = (b * Math.PI * 2) / 3;
-      blade.rotation.y = 0.45;
-      blade.position.y = Math.cos(blade.rotation.z) * 0.05;
-      blade.position.x = -Math.sin(blade.rotation.z) * 0.05;
-      propSpin.add(blade);
-    }
-    motorPod.add(propSpin);
-
-    // Hydro-boost rooster-tail cone
-    const jetCone = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.5, 14), boostGlowMat);
-    jetCone.rotation.x = -Math.PI / 2 + 0.18;
-    jetCone.position.set(0, -0.1, -0.95);
-    motorPod.add(jetCone);
-    boostJetCones.push(jetCone);
-
-    outboardPivot.add(motorPod);
-  });
-
-  // Whitewater bow & stern wake foam skirt
-  const wakeSkirtMat = new THREE.MeshBasicMaterial({
-    color: 0xe0f2fe,
-    transparent: true,
-    opacity: 0.45,
-    depthWrite: false,
-  });
-  const wakeSkirt = new THREE.Mesh(new THREE.RingGeometry(0.55, 1.18, 24), wakeSkirtMat);
-  wakeSkirt.rotation.x = -Math.PI / 2;
-  wakeSkirt.scale.set(0.85, 2.25, 1);
-  wakeSkirt.position.set(0, 0.03, -0.25);
-  boatGroup.add(wakeSkirt);
-
-  const dummyGroup = () => new THREE.Group();
-  const boostGlowMesh = boostJetCones[0];
-
-  const pilotScale = THREE.MathUtils.clamp(custom.riderScale || 1, 0.9, 1.15);
-  headGroup.scale.setScalar(0.95 + (pilotScale - 1) * 0.5);
-
+  const emptyGroup = new THREE.Group();
   let propAngle = 0;
-  let hullTime = 0;
 
   return {
     root,
     bikeGroup: boatGroup,
-    frontSteerGroup: outboardPivot,
-    frontWheelSpin: propSpinLeft,
-    rearWheelSpin: propSpinRight,
-    crankGroup: dummyGroup(),
-    leftPedal: dummyGroup(),
-    rightPedal: dummyGroup(),
-    torsoGroup,
+    frontSteerGroup,
+    frontWheelSpin: propLeftSpin,
+    rearWheelSpin: propRightSpin,
+    crankGroup: emptyGroup,
+    leftPedal: emptyGroup,
+    rightPedal: emptyGroup,
+    torsoGroup: emptyGroup,
     headGroup,
-    leftThigh: dummyGroup(),
-    leftShin: dummyGroup(),
-    leftFoot: dummyGroup(),
-    rightThigh: dummyGroup(),
-    rightShin: dummyGroup(),
-    rightFoot: dummyGroup(),
+    leftThigh: emptyGroup,
+    leftShin: emptyGroup,
+    leftFoot: emptyGroup,
+    rightThigh: emptyGroup,
+    rightShin: emptyGroup,
+    rightFoot: emptyGroup,
     boostGlowMesh,
     materials: {
-      frame: frameMat,
-      rim: rimMat,
+      frame: hullMat,
+      rim: trimMat,
       helmet: helmetMat,
-      jersey: jerseyMat,
+      jersey: liveryMat,
       shorts: shortsMat,
       shoes: shoesMat,
       gloves: glovesMat,
     },
-    updateCustomization(nextCustom: CyclistCustomization, nextClub: FootballClub) {
-      const nextPrimary = nextCustom.useClubColors ? nextClub.primaryColor : nextCustom.jerseyPrimary;
-      const nextSecondary = nextCustom.useClubColors ? nextClub.secondaryColor : nextCustom.jerseySecondary;
-      const nextAccent = nextCustom.useClubColors ? nextClub.accentColor : nextCustom.jerseyAccent;
+    updateCustomization(custom: CyclistCustomization, club: FootballClub) {
+      const nextPrimary = custom.useClubColors ? club.primaryColor : custom.bikeColor;
+      const nextSecondary = custom.useClubColors ? club.secondaryColor : custom.jerseySecondary;
+      const nextAccent = custom.useClubColors ? club.accentColor : custom.jerseyAccent;
 
-      frameMat.color.set(nextPrimary);
-      rimMat.color.set(nextCustom.rimColor || nextAccent);
-      helmetMat.color.set(nextCustom.helmetColor || '#ffffff');
-      glovesMat.color.set(nextCustom.glovesColor || nextAccent);
+      hullMat.color.set(nextPrimary);
+      secondaryMat.color.set(nextSecondary);
+      accentMat.color.set(nextAccent);
+      accentMat.emissive.set(nextAccent);
+      helmetMat.color.set(custom.helmetColor);
+      trimMat.color.set(custom.rimColor || '#1e2430');
+      shortsMat.color.set(custom.shortsColor);
+      shoesMat.color.set(custom.shoesColor);
+      glovesMat.color.set(custom.glovesColor);
 
-      const nextVisor = getVisorAppearance(nextCustom.visorStyle);
+      const stripeHex = getTireCompoundColor(custom.tireCompound, nextAccent);
+      hydroStripeMat.color.set(stripeHex);
+      hydroStripeMat.emissive.set(stripeHex);
+
+      const nextVisor = getVisorAppearance(custom.visorStyle);
       visorMat.color.setHex(nextVisor.color);
-      visorMat.iridescence = nextVisor.iridescence * 0.4;
+      visorMat.iridescence = nextVisor.iridescence * 0.45;
       visorMat.metalness = nextVisor.metalness * 0.55;
       visorMat.transparent = nextVisor.opacity < 1;
       visorMat.opacity = nextVisor.opacity;
       visorMat.needsUpdate = true;
 
-      const dScale = 0.95 + (THREE.MathUtils.clamp(nextCustom.riderScale || 1, 0.9, 1.15) - 1) * 0.5;
+      const dScale = 0.95 + (THREE.MathUtils.clamp(custom.riderScale || 1, 0.9, 1.15) - 1) * 0.5;
       headGroup.scale.setScalar(dScale);
+      pilotShoulders.scale.setScalar(dScale);
 
-      currentRaceNumber = (nextCustom.raceNumber || raceNumber).slice(0, 3);
+      currentRaceNumber = (custom.raceNumber || raceNumber).slice(0, 3);
       const nextTex = createJerseyTexture({
         primary: nextPrimary,
         secondary: nextSecondary,
         accent: nextAccent,
-        pattern: nextCustom.useClubColors ? nextClub.pattern : nextCustom.jerseyPattern,
-        clubCode: nextClub.shortCode,
+        pattern: custom.useClubColors ? club.pattern : custom.jerseyPattern,
+        clubCode: club.shortCode,
         raceNumber: currentRaceNumber,
         maxAnisotropy,
       });
@@ -465,65 +446,52 @@ export function buildSpeedboat(
       liveryTex = nextTex;
       liveryMat.map = liveryTex;
       liveryMat.needsUpdate = true;
-      jerseyMat.map = liveryTex;
-      jerseyMat.needsUpdate = true;
     },
     updateAnimation({
       dt,
       speedMps,
       steerAngle,
       leanAngle,
+      isAccelerating,
       isBoosting,
+      isBraking = false,
       accelPitch = 0,
       verticalY = 0,
     }) {
-      hullTime += dt;
-      contactShadow.position.y = 0.02 - verticalY;
-      shadowMat.opacity = THREE.MathUtils.clamp(0.55 - verticalY * 0.14, 0.12, 0.55);
+      contactShadow.position.y = 0.015 - verticalY;
+      shadowMat.opacity = THREE.MathUtils.clamp(0.52 - verticalY * 0.12, 0.12, 0.52);
 
-      // Twin propellers spin furiously proportional to throttle/speed
-      const propOmega = 8 + speedMps * 1.45;
-      propAngle += propOmega * dt;
-      propSpinLeft.rotation.z = propAngle;
-      propSpinRight.rotation.z = -propAngle;
+      // Counter-rotating twin marine propellers
+      const propSpeed = Math.max(8, speedMps * 1.45 + (isAccelerating ? 12 : 0) + (isBoosting ? 24 : 0));
+      propAngle += propSpeed * dt;
+      propLeftSpin.rotation.z = propAngle;
+      propRightSpin.rotation.z = -propAngle;
 
-      // Steer outboard motors & helm wheel together
-      const steerYaw = steerAngle * 0.42;
-      outboardPivot.rotation.y = THREE.MathUtils.damp(outboardPivot.rotation.y, -steerYaw, 12, dt);
-      steeringWheel.rotation.z = THREE.MathUtils.damp(steeringWheel.rotation.z, -steerYaw * 0.95, 14, dt);
+      // Steer twin rear outboards & cockpit helm wheel
+      const rudderYaw = -steerAngle * 0.45;
+      frontSteerGroup.rotation.y = THREE.MathUtils.damp(frontSteerGroup.rotation.y, rudderYaw, 14, dt);
+      helmGroup.rotation.z = THREE.MathUtils.damp(helmGroup.rotation.z, -steerAngle * 0.65, 14, dt);
 
-      // Hydro-planing wave chop + bow trim lift at high speed
-      const speedNorm = THREE.MathUtils.clamp(speedMps / 111.12, 0, 1);
-      const chopBob =
-        verticalY <= 0.08
-          ? Math.sin(hullTime * (5 + speedNorm * 14)) * (0.015 + speedNorm * 0.028)
-          : 0;
-      const planingLift = speedNorm * 0.065;
-      boatGroup.position.y = chopBob + planingLift;
+      // Planing hull pitch-up on throttle + hydroplane banking into turns
+      const planingPitch =
+        (isAccelerating ? -0.045 : 0) + (isBoosting ? -0.035 : 0) - accelPitch * 0.45;
+      boatGroup.rotation.x = THREE.MathUtils.damp(boatGroup.rotation.x, planingPitch, 10, dt);
+      boatGroup.rotation.z = THREE.MathUtils.damp(boatGroup.rotation.z, -leanAngle * 0.14, 10, dt);
 
-      // Inward banking roll + nose-up planing pitch
-      const rollTarget = -leanAngle * 0.24;
-      const pitchTarget = -speedNorm * 0.055 + accelPitch * 0.45;
-      boatGroup.rotation.z = THREE.MathUtils.damp(boatGroup.rotation.z, rollTarget, 9, dt);
-      boatGroup.rotation.x = THREE.MathUtils.damp(boatGroup.rotation.x, pitchTarget, 9, dt);
+      tailLightMat.emissiveIntensity = THREE.MathUtils.damp(
+        tailLightMat.emissiveIntensity,
+        isBraking ? 2.4 : isBoosting ? 2.0 : 1.1,
+        14,
+        dt
+      );
 
-      // Pilot helmet looks slightly into corner
-      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, steerAngle * 0.3, 10, dt);
-
-      // Wake skirt visibility scales with water speed
-      wakeSkirtMat.opacity =
-        verticalY > 0.25 ? 0 : THREE.MathUtils.clamp(0.08 + speedNorm * 0.52 + (isBoosting ? 0.25 : 0), 0, 0.85);
-      wakeSkirt.scale.set(0.8 + speedNorm * 0.4, 2.0 + speedNorm * 1.15, 1);
-
-      // Hydro-boost rooster-tail plasma glow
-      const targetGlow = isBoosting ? 0.55 : speedNorm > 0.65 ? 0.16 : 0;
-      boostGlowMat.opacity = THREE.MathUtils.damp(boostGlowMat.opacity, targetGlow, 10, dt);
+      headGroup.rotation.y = THREE.MathUtils.damp(headGroup.rotation.y, steerAngle * 0.35, 10, dt);
+      boostGlowMat.opacity = THREE.MathUtils.damp(boostGlowMat.opacity, isBoosting ? 0.34 : 0, 10, dt);
     },
     dispose() {
       shadowTex.dispose();
       liveryTex.dispose();
       carbonTex.dispose();
-      dashTex.dispose();
       root.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;

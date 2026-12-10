@@ -117,7 +117,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
   const [tab, setTab] = useState<CustomTab>('player');
   const isF1 = gameMode === 'f1';
   const isSpeedboat = gameMode === 'speedboat';
-  const isVehicle = isF1 || isSpeedboat;
+  const isCockpit = isF1 || isSpeedboat;
 
   const update = (patch: Partial<CyclistCustomization>) => {
     onChange({ ...customization, ...patch });
@@ -158,7 +158,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
       riderScale: 1.0,
       visorStyle: 'obsidian',
       rimColor: '#1e2430',
-      tireCompound: isF1 ? 'soft' : 'slick',
+      tireCompound: isCockpit ? 'soft' : 'slick',
       socksColor: '#f8fafc',
       bikeColor: activeSlot === 2 ? selectedClub.primaryColor : '#ef4444',
       frameStyle: 'aero-road',
@@ -228,14 +228,14 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
           <div>
             <h2 className="font-display text-lg font-bold text-white sm:text-xl">
               {isSpeedboat
-                ? 'CUSTOMIZE PILOT & SPEEDBOAT'
+                ? 'CUSTOMIZE SPEEDBOAT & PILOT'
                 : isF1
                   ? 'CUSTOMIZE F1 DRIVER & CAR'
                   : 'CUSTOMIZE PLAYER & BICYCLE'}
             </h2>
             <p className="text-xs text-slate-400">
               {isSpeedboat
-                ? 'Live 3D preview updates immediately as you tailor pilot, hull paint, props & marine kit'
+                ? 'Live 3D preview updates immediately as you tailor pilot, hull paint, turbines & race kit'
                 : 'Live 3D preview updates immediately as you tailor athlete, paint, wheels & kit'}
             </p>
           </div>
@@ -299,27 +299,26 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
         {/* Category Tabs */}
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
           <div className="flex flex-wrap gap-1.5">
-            {(
-              isSpeedboat
+            {(isSpeedboat
+              ? [
+                  { id: 'player', label: 'Pilot & Helmet' },
+                  { id: 'bike', label: 'Hull & Turbines' },
+                  { id: 'jersey', label: 'Livery & Trim' },
+                  { id: 'kit', label: 'Race Suit & Gloves' },
+                ]
+              : isF1
                 ? [
-                    { id: 'player', label: 'Pilot & Helmet' },
-                    { id: 'bike', label: 'Hull & Outboards' },
+                    { id: 'player', label: 'Driver & Helmet' },
+                    { id: 'bike', label: 'Chassis & Wheels' },
                     { id: 'jersey', label: 'Livery & Trim' },
-                    { id: 'kit', label: 'Marine Suit & Gloves' },
+                    { id: 'kit', label: 'Race Suit & Gloves' },
                   ]
-                : isF1
-                  ? [
-                      { id: 'player', label: 'Driver & Helmet' },
-                      { id: 'bike', label: 'Chassis & Wheels' },
-                      { id: 'jersey', label: 'Livery & Trim' },
-                      { id: 'kit', label: 'Race Suit & Gloves' },
-                    ]
-                  : [
-                      { id: 'player', label: 'Player & Helmet' },
-                      { id: 'bike', label: 'Frame & Wheels' },
-                      { id: 'jersey', label: 'Jersey & Patterns' },
-                      { id: 'kit', label: 'Shorts, Shoes & Socks' },
-                    ]
+                : [
+                    { id: 'player', label: 'Player & Helmet' },
+                    { id: 'bike', label: 'Frame & Wheels' },
+                    { id: 'jersey', label: 'Jersey & Patterns' },
+                    { id: 'kit', label: 'Shorts, Shoes & Socks' },
+                  ]
             ).map((t) => (
               <button
                 key={t.id}
@@ -398,7 +397,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {!isVehicle && (
+                {!isCockpit && (
                   <div>
                     <div className="mb-1.5 text-xs font-semibold text-slate-300">Skin Tone</div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -432,7 +431,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                   </div>
                 )}
 
-                <div className={isVehicle ? 'col-span-2' : ''}>
+                <div className={isCockpit ? 'col-span-2' : ''}>
                   <div className="mb-1.5 text-xs font-semibold text-slate-300">
                     {isSpeedboat ? 'Pilot Stature' : isF1 ? 'Driver Stature' : 'Rider Build'}
                   </div>
@@ -473,11 +472,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
 
               <div>
                 <div className="mb-1.5 text-xs font-semibold text-slate-300">
-                  {isSpeedboat
-                    ? 'Canopy & Visor Tint'
-                    : isF1
-                      ? 'Helmet Visor Tint'
-                      : 'Cycling Eyewear / Visor'}
+                  {isCockpit ? 'Helmet Visor Tint' : 'Cycling Eyewear / Visor'}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {VISOR_STYLES.map((vs) => {
@@ -511,7 +506,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
         {tab === 'bike' && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-3">
-              {!isVehicle ? (
+              {!isCockpit ? (
                 <>
                   <div>
                     <div className="mb-1.5 text-xs font-semibold text-slate-300">
@@ -550,7 +545,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-slate-300">
                       {isSpeedboat
-                        ? 'Speedboat Hull Paint (Switches off Club Auto-Sync)'
+                        ? 'Hydro-Jet Hull Paint (Switches off Club Auto-Sync)'
                         : 'F1 Chassis Paint (Switches off Club Auto-Sync)'}
                     </div>
                     {!customization.useClubColors && (
@@ -568,7 +563,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                         className="flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-slate-700 whitespace-nowrap shrink-0"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        Club Livery
+                        {isSpeedboat ? 'Boat Livery' : 'Club Livery'}
                       </button>
                     )}
                   </div>
@@ -586,7 +581,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
               <div>
                 <div className="mb-1.5 text-xs font-semibold text-slate-300">
                   {isSpeedboat
-                    ? 'Outboard Prop & Trim Finish'
+                    ? 'Twin Turbine Cowling & Rudder Finish'
                     : isF1
                       ? 'Wheel Rim & Aero Cover Finish'
                       : 'Wheel Rim Finish'}
@@ -601,7 +596,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
               <div>
                 <div className="mb-1.5 text-xs font-semibold text-slate-300">
                   {isSpeedboat
-                    ? 'Sponson & Wake Stripe Accent'
+                    ? 'Hydro-Sponson Trim & Prop Accent'
                     : isF1
                       ? 'Pirelli Tire Compound Stripe'
                       : 'Tire Sidewall Stripe'}
@@ -643,7 +638,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                 <div>
                   <div className="text-xs font-bold text-white">
                     {isSpeedboat
-                      ? `Hull Livery (${selectedClub.name})`
+                      ? `Boat Livery (${selectedClub.name})`
                       : isF1
                         ? `Team Livery (${selectedClub.name})`
                         : `Club-Inspired Jersey (${selectedClub.name})`}
@@ -736,12 +731,12 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
         {/* Tab 4: Shorts / Race Suit, Shoes / Boots, Gloves & Socks */}
         {tab === 'kit' && (
           <div
-            className={`grid grid-cols-1 gap-4 ${isVehicle ? 'md:grid-cols-3' : 'md:grid-cols-2 lg:grid-cols-4'}`}
+            className={`grid grid-cols-1 gap-4 ${isCockpit ? 'md:grid-cols-3' : 'md:grid-cols-2 lg:grid-cols-4'}`}
           >
             <div>
               <div className="mb-1.5 text-xs font-semibold text-slate-300">
                 {isSpeedboat
-                  ? 'Marine Life Vest & Suit'
+                  ? 'Offshore Race Suit'
                   : isF1
                     ? 'Fireproof Suit Lower'
                     : 'Cycling Shorts'}
@@ -750,7 +745,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
             </div>
             <div>
               <div className="mb-1.5 text-xs font-semibold text-slate-300">
-                {isSpeedboat ? 'Deck Boots' : isF1 ? 'Racing Boots' : 'Cycling Shoes'}
+                {isCockpit ? 'Racing Boots' : 'Cycling Shoes'}
               </div>
               {renderSwatches(customization.shoesColor, (hex) => update({ shoesColor: hex }))}
             </div>
@@ -760,7 +755,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
               </div>
               {renderSwatches(customization.glovesColor, (hex) => update({ glovesColor: hex }))}
             </div>
-            {!isVehicle && (
+            {!isCockpit && (
               <div>
                 <div className="mb-1.5 text-xs font-semibold text-slate-300">Pro Cycling Socks</div>
                 {renderSwatches(customization.socksColor, (hex) => update({ socksColor: hex }))}

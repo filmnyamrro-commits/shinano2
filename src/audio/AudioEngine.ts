@@ -333,59 +333,64 @@ class SoundEngine {
     const now = this.ctx.currentTime;
     const isF1 = Boolean(params.isF1);
     const isSpeedboat = Boolean(params.isSpeedboat);
-    const speedRatio = Math.min(params.speedMps / (isF1 || isSpeedboat ? 70 : 22), 1.45);
+    const isHighSpeed = isF1 || isSpeedboat;
+    const speedRatio = Math.min(params.speedMps / (isHighSpeed ? 72 : 22), 1.55);
     const airborne = Boolean(params.isAirborne);
 
-    // Tire rolling / hull water-plane noise (silent while airborne)
+    // Tire rolling / hull water spray noise (silent while airborne)
     if (this.tireGain && this.tireFilter) {
-      const surfaceVol = isSpeedboat ? 0.19 : isF1 ? 0.16 : 0.14;
-      const surfaceFreq = isSpeedboat ? 480 + speedRatio * 980 : 180 + speedRatio * (isF1 ? 760 : 560);
-      this.tireGain.gain.setTargetAtTime(airborne ? 0 : speedRatio * surfaceVol, now, 0.06);
-      this.tireFilter.frequency.setTargetAtTime(surfaceFreq, now, 0.06);
+      this.tireGain.gain.setTargetAtTime(
+        airborne ? 0 : speedRatio * (isSpeedboat ? 0.2 : isF1 ? 0.16 : 0.14),
+        now,
+        0.06
+      );
+      this.tireFilter.frequency.setTargetAtTime(
+        isSpeedboat ? 340 + speedRatio * 1050 : 180 + speedRatio * (isF1 ? 760 : 560),
+        now,
+        0.06
+      );
     }
 
-    // Wind & ocean spray rush (surges on boost)
+    // Wind rush (surges on boost)
     if (this.windGain && this.windFilter) {
       const boostFactor = params.isBoosted ? 1.85 : airborne ? 1.45 : 1.0;
-      const windLevel =
-        Math.max(0, speedRatio - 0.1) * (isSpeedboat ? 0.24 : isF1 ? 0.22 : 0.18) * boostFactor;
+      const windLevel = Math.max(0, speedRatio - 0.1) * (isHighSpeed ? 0.22 : 0.18) * boostFactor;
       this.windGain.gain.setTargetAtTime(windLevel, now, 0.08);
-      this.windFilter.frequency.setTargetAtTime(
-        (isSpeedboat ? 460 : 320) + speedRatio * 740 * boostFactor,
-        now,
-        0.08
-      );
+      this.windFilter.frequency.setTargetAtTime(320 + speedRatio * 740 * boostFactor, now, 0.08);
     }
 
     // Braking / reverse thrust scrub
     if (this.brakeGain && this.brakeFilter) {
       const brakingIntensity =
         !airborne && params.isBraking && params.speedMps > 1.5
-          ? Math.min(speedRatio * (isSpeedboat ? 0.12 : 0.14), 0.16)
+          ? Math.min(speedRatio * 0.14, 0.16)
           : 0;
       this.brakeGain.gain.setTargetAtTime(brakingIntensity, now, 0.03);
-      this.brakeFilter.frequency.setTargetAtTime((isSpeedboat ? 950 : 1400) + speedRatio * 900, now, 0.04);
+      this.brakeFilter.frequency.setTargetAtTime(
+        isSpeedboat ? 850 + speedRatio * 600 : 1400 + speedRatio * 900,
+        now,
+        0.04
+      );
     }
 
     if (isSpeedboat) {
-      // Twin-engine offshore speedboat growl up to 400 km/h (111.12 m/s)
+      // Deep offshore V8 twin-turbine roar scaling up to 400 km/h (111.12 m/s)
       this.accelGain?.gain.setTargetAtTime(0, now, 0.05);
       if (this.f1Osc1 && this.f1Osc2 && this.f1Filter && this.f1Gain) {
-        const speed = Math.max(0, params.speedMps);
-        const norm = Math.min(1.15, speed / 100);
+        const rpmRatio = Math.min(1.25, 0.28 + (Math.max(0, params.speedMps) / 111.12) * 0.92);
         const baseFreq =
-          58 + norm * 165 + (params.isBoosted ? 52 : 0) + (params.isAccelerating ? 14 : 0);
+          56 + rpmRatio * 145 + (params.isBoosted ? 55 : 0) + (params.isAccelerating ? 16 : 0);
         this.f1Osc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
-        this.f1Osc2.frequency.setTargetAtTime(baseFreq * 1.498, now, 0.05);
+        this.f1Osc2.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.05);
         this.f1Filter.frequency.setTargetAtTime(
-          340 + norm * 1120 + (params.isBoosted ? 580 : 0),
+          300 + rpmRatio * 980 + (params.isBoosted ? 550 : 0),
           now,
           0.05
         );
-        const engineVol =
-          (params.isAccelerating || params.isBoosted ? 0.125 : 0.072) *
+        const boatVol =
+          (params.isAccelerating || params.isBoosted ? 0.135 : 0.075) *
           (0.6 + Math.min(speedRatio, 1) * 0.45);
-        this.f1Gain.gain.setTargetAtTime(engineVol, now, 0.05);
+        this.f1Gain.gain.setTargetAtTime(boatVol, now, 0.05);
       }
       return;
     }
@@ -868,38 +873,25 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
     const t = this.ctx.currentTime;
+    // Deep maritime foghorn-style tsunami warning pulses
     for (let i = 0; i < 2; i++) {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
-      osc.type = 'sine';
+      osc.type = 'sawtooth';
       const start = t + i * 0.24;
-      osc.frequency.setValueAtTime(420, start);
-      osc.frequency.exponentialRampToValueAtTime(860, start + 0.14);
-      osc.frequency.exponentialRampToValueAtTime(520, start + 0.22);
+      osc.frequency.setValueAtTime(195, start);
+      osc.frequency.linearRampToValueAtTime(145, start + 0.2);
       gain.gain.setValueAtTime(0.16, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.23);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(start);
-      osc.stop(start + 0.25);
-    }
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
 
-    if (this.noiseBuffer) {
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuffer;
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(340, t);
-      filter.frequency.linearRampToValueAtTime(780, t + 0.45);
-      const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(0.04, t);
-      nGain.gain.linearRampToValueAtTime(0.24, t + 0.25);
-      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-      src.connect(filter);
-      filter.connect(nGain);
-      nGain.connect(this.sfxGain);
-      src.start(t);
-      src.stop(t + 0.58);
+      filter.frequency.setValueAtTime(720, start);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
     }
   }
 
@@ -907,56 +899,38 @@ class SoundEngine {
     this.unlock();
     if (!this.ctx || !this.sfxGain) return;
     const t = this.ctx.currentTime;
-
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(105, t);
-    osc.frequency.exponentialRampToValueAtTime(28, t + 0.55);
-    gain.gain.setValueAtTime(0.36, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+    osc.frequency.exponentialRampToValueAtTime(34, t + 0.52);
+    gain.gain.setValueAtTime(0.35, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
     osc.connect(gain);
     gain.connect(this.sfxGain);
     osc.start(t);
-    osc.stop(t + 0.64);
+    osc.stop(t + 0.6);
 
     if (this.noiseBuffer) {
       const src = this.ctx.createBufferSource();
       src.buffer = this.noiseBuffer;
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1450, t);
-      filter.frequency.exponentialRampToValueAtTime(280, t + 0.72);
-      filter.Q.value = 0.75;
+      filter.frequency.setValueAtTime(1250, t);
+      filter.Q.value = 0.65;
       const nGain = this.ctx.createGain();
-      nGain.gain.setValueAtTime(0.4, t);
-      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.76);
+      nGain.gain.setValueAtTime(0.36, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
       src.connect(filter);
       filter.connect(nGain);
       nGain.connect(this.sfxGain);
       src.start(t);
-      src.stop(t + 0.78);
+      src.stop(t + 0.68);
     }
   }
 
   public playTsunamiCancel(): void {
-    this.unlock();
-    if (!this.ctx || !this.sfxGain) return;
-    const t = this.ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, idx) => {
-      const osc = this.ctx!.createOscillator();
-      const gain = this.ctx!.createGain();
-      osc.type = 'triangle';
-      const start = t + idx * 0.05;
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.18, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-      osc.connect(gain);
-      gain.connect(this.sfxGain!);
-      osc.start(start);
-      osc.stop(start + 0.3);
-    });
+    this.playMeteorCancel();
   }
 }
 

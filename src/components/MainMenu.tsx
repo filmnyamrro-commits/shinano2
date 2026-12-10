@@ -63,17 +63,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       {/* Top Header Strip */}
       <div className="flex items-start justify-between gap-4">
         <div className="pointer-events-auto max-w-xl">
-          <p
-            className={`text-xs font-semibold tracking-widest uppercase ${
-              isSpeedboat ? 'text-cyan-300' : 'text-amber-400'
-            }`}
-          >
+          <p className="text-xs font-semibold tracking-widest uppercase text-amber-400">
             {isSpeedboat
-              ? 'Ocean 400 km/h Speedboat Regatta'
+              ? 'Offshore Speedboat 1v1 · 400 km/h'
               : isF1
                 ? 'Formula 1 Science Grand Prix'
                 : 'Science Cycling Challenge'}
-            {is2P ? ' · 2-Player Split Screen' : ''}
+            {is2P ? ' · Boat Only Split Screen' : ''}
           </p>
           <h1 className="font-display mt-1 text-3xl font-bold tracking-tight text-white drop-shadow-md sm:text-5xl">
             Y4 SHINANO
@@ -98,8 +94,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* Left Navigation Rail (keeps center-right 3D viewport clear) */}
       <div className="my-auto flex w-full max-w-sm flex-col gap-2.5">
-        {/* Game Mode Toggle: Cycling vs F1 (390) vs Speedboat (400) */}
-        <div className="pointer-events-auto grid grid-cols-3 gap-1.5 rounded-xl border border-white/15 bg-slate-950/90 p-1.5">
+        {/* Game Mode Toggle: Cycling (1P) vs F1 (1P) vs Boat 1v1 */}
+        <div className="pointer-events-auto grid grid-cols-3 gap-1 rounded-xl border border-white/15 bg-slate-950/90 p-1.5">
           <button
             onClick={() => onSelectGameMode('cycling')}
             className={`flex h-10 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
@@ -126,16 +122,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             onClick={() => onSelectGameMode('speedboat')}
             className={`flex h-10 items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
               isSpeedboat
-                ? 'bg-cyan-400 text-slate-950 shadow'
+                ? 'bg-cyan-500 text-slate-950 shadow'
                 : 'text-slate-300 hover:bg-white/10 hover:text-white'
             }`}
           >
             <Anchor className="h-3.5 w-3.5 shrink-0" />
-            <span>BOAT · 400</span>
+            <span>BOAT · 1V1</span>
           </button>
         </div>
 
-        {/* Player Mode Toggle: 1P vs AI vs 2P Human vs Human (No AI) */}
+        {/* Player Mode Toggle: 1P vs AI (Cycling/F1) vs 1v1 Boat Only (No AI) */}
         <div className="pointer-events-auto grid grid-cols-2 gap-1.5 rounded-xl border border-white/15 bg-slate-950/90 p-1.5">
           <button
             onClick={() => onSelectPlayerMode('1p')}
@@ -152,12 +148,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             onClick={() => onSelectPlayerMode('2p')}
             className={`flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
               is2P
-                ? 'bg-emerald-500 text-slate-950 shadow'
+                ? 'bg-cyan-500 text-slate-950 shadow'
                 : 'text-slate-300 hover:bg-white/10 hover:text-white'
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            <span>2P NO AI</span>
+            <span>1V1 BOAT ONLY</span>
           </button>
         </div>
 
@@ -165,25 +161,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           onClick={onStartRace}
           className={`pointer-events-auto group flex h-14 items-center justify-between rounded-xl border px-5 text-left shadow-lg transition-transform duration-150 hover:scale-[1.015] active:scale-[0.99] ${
             isSpeedboat
-              ? 'border-cyan-300/70 bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+              ? 'border-cyan-300/70 bg-cyan-500 text-slate-950 hover:bg-cyan-400'
               : isF1
                 ? 'border-rose-400/70 bg-rose-500 text-white hover:bg-rose-400'
                 : 'border-amber-400/70 bg-amber-500 text-slate-950 hover:bg-amber-400'
           }`}
         >
           <span className="font-display flex items-center gap-3 text-xl font-bold tracking-wide">
-            <Play className={`h-5 w-5 ${isF1 ? 'fill-white' : 'fill-slate-950'}`} />
+            <Play
+              className={`h-5 w-5 ${isF1 ? 'fill-white' : 'fill-slate-950'}`}
+            />
             {isSpeedboat
-              ? is2P
-                ? '2P OCEAN REGATTA'
-                : 'LAUNCH REGATTA'
-              : is2P
-                ? isF1
-                  ? 'START 2P F1 GP'
-                  : 'START 2P RACE'
-                : isF1
-                  ? 'START F1 GP'
-                  : 'PLAY GAME'}
+              ? 'START 1V1 BOAT'
+              : isF1
+                ? 'START F1 GP'
+                : 'PLAY GAME'}
           </span>
           <span className="font-mono-tabular text-xs font-bold opacity-90">
             {displayDistance}M
@@ -198,10 +190,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <span className="flex items-center gap-3">
               <Shield className="h-4 w-4 text-sky-400" />
               {is2P
-                ? isF1 || isSpeedboat
+                ? isF1
                   ? 'SELECT P1 & P2 TEAMS'
                   : 'SELECT P1 & P2 CLUBS'
-                : isF1 || isSpeedboat
+                : isF1
                   ? 'SELECT RACING TEAM'
                   : 'SELECT FOOTBALL CLUB'}
             </span>
@@ -217,19 +209,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <span className="flex items-center gap-3">
               <Palette className="h-4 w-4 text-emerald-400" />
               {isSpeedboat
-                ? is2P
-                  ? 'CUSTOMIZE P1 & P2 BOATS'
-                  : 'CUSTOMIZE SPEEDBOAT'
-                : is2P
-                  ? isF1
-                    ? 'CUSTOMIZE P1 & P2 CARS'
-                    : 'CUSTOMIZE P1 & P2 BIKES'
-                  : isF1
-                    ? 'CUSTOMIZE F1 CAR'
-                    : 'CUSTOMIZE BICYCLE'}
+                ? 'CUSTOMIZE P1 & P2 BOATS'
+                : isF1
+                  ? 'CUSTOMIZE F1 CAR'
+                  : 'CUSTOMIZE BICYCLE'}
             </span>
             <span className="text-xs font-medium text-slate-400">
-              {isSpeedboat ? 'Hull & Helmet' : isF1 ? 'Livery & Helmet' : 'Gear & Frame'}
+              {isSpeedboat ? 'Hull & Pilot' : isF1 ? 'Livery & Helmet' : 'Gear & Frame'}
             </span>
           </button>
 
@@ -276,11 +262,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <div className="text-xs text-slate-400">
               {is2P
                 ? 'Player 1 vs Player 2 (No AI)'
-                : isSpeedboat
-                  ? 'Hull Racing Team'
-                  : isF1
-                    ? 'Constructor / Club Livery'
-                    : 'Representing Club'}
+                : isF1
+                  ? 'Constructor / Club Livery'
+                  : 'Representing Club'}
             </div>
             <div className="text-sm font-semibold text-white">
               {is2P ? (
@@ -302,26 +286,22 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         <div className="flex items-center gap-5 text-xs text-slate-300">
           <div>
             <span className="text-slate-400">Players: </span>
-            <span className={`font-semibold ${is2P ? 'text-emerald-400' : 'text-sky-400'}`}>
-              {is2P ? '2P Split (No AI)' : '1P vs 4 AI'}
+            <span className={`font-semibold ${is2P ? 'text-cyan-400' : 'text-sky-400'}`}>
+              {is2P ? '1v1 Boat Only (No AI)' : '1P vs 4 AI'}
             </span>
           </div>
           <div>
             <span className="text-slate-400">Mode: </span>
             <span
               className={`font-semibold ${
-                isSpeedboat
-                  ? 'text-cyan-400'
-                  : isF1
-                    ? 'text-rose-400'
-                    : 'text-amber-400'
+                isSpeedboat ? 'text-cyan-400' : isF1 ? 'text-rose-400' : 'text-amber-400'
               }`}
             >
-              {isSpeedboat ? 'Speedboat (400 km/h)' : isF1 ? 'Formula 1 (390 km/h)' : 'Road Cycling'}
+              {isSpeedboat ? 'Speedboat 1v1 (400 km/h)' : isF1 ? 'Formula 1 (390 km/h)' : 'Road Cycling'}
             </span>
           </div>
           <div>
-            <span className="text-slate-400">{isSpeedboat ? 'Course: ' : 'Track: '}</span>
+            <span className="text-slate-400">Track: </span>
             <span className="font-semibold text-white">{selectedEnv.name}</span>
           </div>
           <div className="hidden sm:block">

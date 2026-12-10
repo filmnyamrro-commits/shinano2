@@ -2,25 +2,25 @@ import { EnvironmentConfig, GameMode } from '../types/game';
 
 export const F1_LENGTH_MULTIPLIER = 5.5;
 export const F1_TIME_MULTIPLIER = 1.1;
-export const SPEEDBOAT_LENGTH_MULTIPLIER = 5.7;
-export const SPEEDBOAT_TIME_MULTIPLIER = 1.1;
+export const SPEEDBOAT_LENGTH_MULTIPLIER = 5.8;
+export const SPEEDBOAT_TIME_MULTIPLIER = 1.15;
 
 export function getEffectiveEnvironment(
   env: EnvironmentConfig,
   gameMode: GameMode
 ): EnvironmentConfig {
-  if (gameMode === 'f1') {
-    return {
-      ...env,
-      trackLengthMeters: Math.round(env.trackLengthMeters * F1_LENGTH_MULTIPLIER),
-      timeLimitSeconds: Math.round(env.timeLimitSeconds * F1_TIME_MULTIPLIER),
-    };
-  }
   if (gameMode === 'speedboat') {
     return {
       ...env,
       trackLengthMeters: Math.round(env.trackLengthMeters * SPEEDBOAT_LENGTH_MULTIPLIER),
       timeLimitSeconds: Math.round(env.timeLimitSeconds * SPEEDBOAT_TIME_MULTIPLIER),
+    };
+  }
+  if (gameMode === 'f1') {
+    return {
+      ...env,
+      trackLengthMeters: Math.round(env.trackLengthMeters * F1_LENGTH_MULTIPLIER),
+      timeLimitSeconds: Math.round(env.timeLimitSeconds * F1_TIME_MULTIPLIER),
     };
   }
   return env;
@@ -201,19 +201,19 @@ export const ENVIRONMENTS: EnvironmentConfig[] = [
   {
     id: 'ocean',
     name: 'Open Ocean',
-    subtitle: 'Pacific Offshore Regatta',
+    subtitle: '400 km/h Regatta Waterway',
     description:
-      'Sparkling turquoise open-ocean course framed by tropical volcanic islands, lighthouses, spectator yachts, and floating race buoys.',
-    trackLengthMeters: 1280,
-    timeLimitSeconds: 145,
-    skyColor: '#2fb8fa',
-    fogColor: '#9be4ff',
-    fogDensity: 0.0021,
+      'Endless deep-blue offshore swells framed by floating buoys, lighthouse islands, spectator yachts, and rolling waves.',
+    trackLengthMeters: 1300,
+    timeLimitSeconds: 140,
+    skyColor: '#38bdf8',
+    fogColor: '#bae6fd',
+    fogDensity: 0.0022,
     sunColor: '#fffbeb',
-    sunIntensity: 2.1,
-    hemiSkyColor: '#c4efff',
-    hemiGroundColor: '#0284c7',
-    elevationGain: 'Ocean Swell',
+    sunIntensity: 2.15,
+    hemiSkyColor: '#bae6fd',
+    hemiGroundColor: '#0369a1',
+    elevationGain: 'Sea Level',
     roadDifficulty: 'Choppy',
     accentHex: '#06b6d4',
   },

@@ -910,9 +910,17 @@ export class RacingEngine {
     });
   }
 
-  public setGameMode(nextGameMode: GameMode): void {
-    if (this.gameMode === nextGameMode) return;
+  public setGameMode(nextGameMode: GameMode, envOverride?: EnvironmentConfig): void {
+    if (this.gameMode === nextGameMode) {
+      if (envOverride && envOverride.id !== this.baseEnv.id) {
+        this.loadEnvironment(envOverride);
+      }
+      return;
+    }
     this.gameMode = nextGameMode;
+    if (envOverride) {
+      this.baseEnv = envOverride;
+    }
 
     const tagY = nextGameMode === 'speedboat' ? 1.65 : nextGameMode === 'f1' ? 1.48 : 2.02;
 

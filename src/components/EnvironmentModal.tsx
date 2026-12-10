@@ -33,9 +33,9 @@ const ENV_ICONS: Record<EnvironmentId, React.ReactNode> = {
   stadium: <Trophy className="h-5 w-5 text-rose-400" />,
   desert: <SunMedium className="h-5 w-5 text-orange-400" />,
   coastal: <Waves className="h-5 w-5 text-cyan-400" />,
+  ocean: <Anchor className="h-5 w-5 text-sky-400" />,
   snow: <Snowflake className="h-5 w-5 text-sky-300" />,
   night: <MoonStar className="h-5 w-5 text-violet-400" />,
-  ocean: <Anchor className="h-5 w-5 text-cyan-300" />,
 };
 
 export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
@@ -67,8 +67,9 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
               SELECT RACING ENVIRONMENT
             </h2>
             <p className="text-xs text-slate-400">
-              {ENVIRONMENTS.length} courses · Preview each 3D track live before racing
-              {gameMode === 'speedboat' ? ' · 400 km/h Ocean Waterway' : ''}
+              {gameMode === 'speedboat'
+                ? '1v1 Boat mode converts all courses into 400 km/h wave waterways'
+                : `${ENVIRONMENTS.length} courses · Preview each 3D track live before racing`}
             </p>
           </div>
         </div>

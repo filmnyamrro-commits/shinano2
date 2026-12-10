@@ -98,7 +98,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Race Players
               </span>
               <span className="text-xs font-semibold text-amber-400">
-                {is2P ? '2 Players · No AI' : '1 Player · vs 4 AI'}
+                {is2P ? '1v1 Boat Only · No AI' : '1 Player · vs 4 AI'}
               </span>
             </div>
 
@@ -117,7 +117,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   1 Player (vs AI)
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  Race 4 AI club rivals solo
+                  Race 4 AI rivals in Cycling or F1
                 </span>
               </button>
 
@@ -126,29 +126,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onClick={() => onPlayerModeChange('2p')}
                 className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
                   is2P
-                    ? 'border-emerald-400 bg-emerald-500/15 text-white'
+                    ? 'border-cyan-400 bg-cyan-500/15 text-white'
                     : 'border-white/10 bg-slate-900 text-slate-300 hover:border-white/25 hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
-                  <Users className="h-3.5 w-3.5 text-emerald-400" />
-                  2 Players (No AI)
+                  <Users className="h-3.5 w-3.5 text-cyan-400" />
+                  1v1 Boat Only (No AI)
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  Split-screen P1 vs P2, zero bots
+                  P1 vs P2 head-to-head in speedboats
                 </span>
               </button>
             </div>
 
             {is2P && (
-              <div className="mt-2.5 grid grid-cols-1 gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-950/25 px-3 py-2 text-[11px] text-slate-200 sm:grid-cols-2">
+              <div className="mt-2.5 grid grid-cols-1 gap-1.5 rounded-lg border border-cyan-500/25 bg-cyan-950/25 px-3 py-2 text-[11px] text-slate-200 sm:grid-cols-2">
                 <div>
-                  <span className="font-bold text-amber-300">P1 (Left): </span>
-                  W/S/A/D · Space Jump · 1–4 Quiz
+                  <span className="font-bold text-amber-300">P1 Boat (Left): </span>
+                  W Forward · S Slow · A/D Steer · Space · 1–4
                 </div>
                 <div>
-                  <span className="font-bold text-sky-300">P2 (Right): </span>
-                  Arrows · / or RShift Jump · 7–0 Quiz
+                  <span className="font-bold text-sky-300">P2 Boat (Right): </span>
+                  Up Forward · Arrows · / Jump · 7–0
                 </div>
               </div>
             )}
@@ -229,8 +229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="h-2 w-full cursor-pointer accent-amber-500"
             />
             <p className="mt-2 text-[11px] text-slate-400">
-              Controls bicycle chain clicks, F1 &amp; speedboat engines, wind, braking, boost, quiz
-              chimes, and crowd cheering.
+              Controls bicycle chain clicks, F1 &amp; speedboat V8 engines, water spray, tsunami alerts, and crowd cheering.
             </p>
           </div>
         </div>

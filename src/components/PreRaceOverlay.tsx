@@ -35,70 +35,70 @@ const TRACK_BRIEFINGS: Record<string, { cycling: string; f1: string; speedboat: 
       'High-speed downtown avenues with tight traffic cones and sudden water puddles. Hold your line through the urban curves.',
     f1: 'Street circuit power run between city towers. Thread the barriers at 300+ km/h and use DRS boosts to break away.',
     speedboat:
-      'High-speed city river regatta surging past downtown towers at up to 400 km/h. Dodge buoys and answer science quizzes to part incoming tsunami waves!',
+      '400 km/h offshore regatta channel framed by floating buoys and skyline swells. Hold W (P1) or Arrow Up (P2) to skim waves.',
   },
   mountain: {
     cycling:
       'Steep alpine switchbacks reward steady cadence and smart ramp launches. Save energy for the final climb to the summit arch.',
     f1: 'High-altitude Grand Prix climbing past rocky peaks. Smooth steering through sweeping bends will keep your apex speed high.',
     speedboat:
-      'Fast glacial channel slicing between rocky peaks at 400 km/h. Ride wake ramps cleanly and watch for towering tsunami surges.',
+      'High-speed alpine fjord waterway between rocky cliffs and marker buoys. Ride the rolling swells at 400 km/h!',
   },
   forest: {
     cycling:
       'Fast woodland tarmac framed by towering pines. Watch for damp patches and fallen cones as the peloton surges.',
     f1: 'High-speed forest circuit reminiscent of classic European GP tracks. Stay off the grass kerbs and nail the science boosts.',
     speedboat:
-      'Emerald river gorge framed by tall conifers. Thread floating timber booms and hit hydro boosts up to 400 km/h.',
+      'Emerald timberline riverway with choppy wakes, buoy gates, and sunlit pines lining the banks.',
   },
   countryside: {
     cycling:
       'Rolling open farmland with wide sightlines and rhythmic climbs. Ideal terrain for an early breakaway.',
     f1: 'Flowing countryside Grand Prix with long full-throttle straights. Chain ERS boosts together to gap the rival grid.',
     speedboat:
-      'Wide sunlit valley waterway built for flat-out 400 km/h hydroplaning. Draft rival wakes and answer quickly when tsunami sirens sound.',
+      'Wide sunlit valley waterway built for 400 km/h twin-hull duels. Jump floating ramps and cancel tsunami surges!',
   },
   stadium: {
     cycling:
       'Packed grandstands roar on both sides of the circuit. Put on a show for the fans and sprint hard into the final straight.',
     f1: 'Floodlit stadium circuit surrounded by cheering supporters. Every overtake counts in front of a sold-out crowd.',
     speedboat:
-      'Packed aquatic arena lined with cheering grandstands and CaseOh on deck. Hit full 400 km/h trim into the final buoy gate.',
+      'Floodlit marina arena surrounded by cheering stands and spectator yachts. Push twin turbines past 400 km/h!',
   },
   desert: {
     cycling:
       'Sun-baked canyon highway stretching across arid mesas. Clear the ramps cleanly and keep your speed through the heat.',
     f1: 'Wide desert Grand Prix with blistering straights and sweeping canyon turns. Maximum throttle and sharp science answers win here.',
     speedboat:
-      'Deep red-rock reservoir canyon surging at 400 km/h. Carve around reefs and part incoming tsunami walls with quick science answers.',
+      'Red rock canyon reservoir raceway stretching between golden sandstone mesas at full 400 km/h throttle.',
   },
   coastal: {
     cycling:
       'Oceanfront boardwalks and sea-breeze straights beside bright coastal cliffs. Watch for water hazards near the shoreline.',
     f1: 'Riviera waterfront Grand Prix along the harbor seawall. Precision braking and clean exits separate first from fifth.',
     speedboat:
-      'Riviera offshore channel flanked by palms and sea cliffs. Carve the surf at 400 km/h and launch off yellow pontoon ramps.',
+      'Turquoise coastal swell course lined with palms, limestone bluffs, and 400 km/h offshore waves.',
   },
   snow: {
     cycling:
       'Crisp alpine pass flanked by snowdrifts and evergreens. Keep your bike balanced around icy puddles and sharp markers.',
     f1: 'Sub-zero mountain circuit under crisp winter light. Stay smooth on steering inputs and launch over hazards cleanly.',
     speedboat:
-      'Icy fjord regatta cutting between snow-capped peaks at 400 km/h. Steer clear of floating hazards and cancel any tsunami surge.',
+      'Icy glacial strait flanked by snow-capped spruce shorelines and crisp turquoise wakes.',
   },
   night: {
     cycling:
       'Neon-lit midnight criterium under glowing streetlamps. Stay focused on upcoming cones and grab every science boost.',
     f1: 'Night Grand Prix under dramatic circuit floodlights. Bright sparks, roaring fans, and 300+ km/h science-fueled overtaking.',
     speedboat:
-      'Floodlit midnight bay regatta with glowing buoys and roaring twin outboards at 400 km/h. Stay sharp for tsunami warnings in the dark!',
+      'Illuminated midnight harbor channel with glowing towers, neon reflections on the waves, and 400 km/h hydro-jet battles.',
   },
   ocean: {
     cycling:
-      'Boardwalk causeway across sparkling turquoise ocean swells, lighthouses, and tropical volcanic islands.',
-    f1: 'Trans-oceanic causeway Grand Prix flanked by moored yachts, tropical islands, and endless azure horizon.',
+      'Open-ocean pontoon causeway lined with floating buoys, lighthouses, and rolling coastal swells.',
+    f1: 'High-speed ocean causeway GP suspended above deep blue swells and yacht anchorage zones.',
     speedboat:
-      'Open Pacific offshore regatta at 400 km/h across sparkling blue swells! Dodge reefs, jump pontoon ramps, and answer science quizzes to part incoming tsunami waves!',
+      'Pure 400 km/h 1v1 open ocean regatta! Ride dynamic ocean waves, dodge floating buoys & reefs, and answer quizzes fast to stop incoming tsunamis.',
   },
 };
 
@@ -131,25 +131,17 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
       <div className="custom-scroll max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-slate-950/94 p-6 shadow-2xl">
         {/* Quiet unboxed kicker */}
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-amber-400">
-          <span>{isSpeedboat ? 'Starting Buoys' : 'Starting Grid'}</span>
+          <span>Starting Grid</span>
           <span className="text-slate-500" aria-hidden="true">·</span>
           <span className="text-slate-200">{environment.name}</span>
           <span className="text-slate-500" aria-hidden="true">·</span>
-          <span
-            className={
-              isSpeedboat ? 'text-cyan-400' : isF1 ? 'text-rose-400' : 'text-amber-300'
-            }
-          >
-            {isSpeedboat
-              ? 'Speedboat · 400 km/h'
-              : isF1
-                ? 'Formula 1 · 390 km/h'
-                : 'Road Cycling'}
+          <span className={isSpeedboat ? 'text-cyan-400' : isF1 ? 'text-rose-400' : 'text-amber-300'}>
+            {isSpeedboat ? 'Speedboat · 400 km/h' : isF1 ? 'Formula 1 · 390 km/h' : 'Road Cycling'}
           </span>
           {is2P && (
             <>
               <span className="text-slate-500" aria-hidden="true">·</span>
-              <span className="text-emerald-400">2P Human vs Human · No AI</span>
+              <span className="text-cyan-300">1v1 Boat Only · No AI</span>
             </>
           )}
         </div>
@@ -162,15 +154,13 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
               <h2 className="font-display text-2xl font-bold tracking-tight text-white text-balance">
                 {is2P && p2Club
                   ? `${club.shortCode} vs ${p2Club.shortCode}`
-                  : isSpeedboat
-                    ? `${club.name} Ready on Water`
-                    : isF1
-                      ? `${club.name} Ready on Grid`
-                      : `Ride for ${club.name}`}
+                  : isF1
+                    ? `${club.name} Ready on Grid`
+                    : `Ride for ${club.name}`}
               </h2>
               <p className="mt-0.5 truncate text-xs text-slate-400">
                 {is2P && p2Club
-                  ? `P1 ${club.name} · P2 ${p2Club.name} (Zero AI Racers)`
+                  ? `P1 ${club.name} · P2 ${p2Club.name} (1v1 Boat Only · Zero AI)`
                   : `${club.leagueLabel} · ${club.country}`}
               </p>
             </div>
@@ -178,7 +168,7 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
           {is2P && p2Club && <ClubBadge club={p2Club} size="md" />}
         </div>
 
-        {/* Quick 1P / 2P (No AI) Switch on Starting Grid */}
+        {/* Quick 1P Land / 1v1 Boat Only Switch on Starting Grid */}
         {onSelectPlayerMode && (
           <div className="mt-4 grid grid-cols-2 gap-2 border-t border-white/10 pt-4">
             <button
@@ -191,19 +181,19 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
               }`}
             >
               <Bot className="h-3.5 w-3.5" />
-              <span>1 Player (vs 4 AI)</span>
+              <span>1P vs AI (Bike / F1)</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPlayerMode('2p')}
               className={`flex h-9 items-center justify-center gap-1.5 rounded-lg border text-xs font-bold whitespace-nowrap transition-colors ${
                 is2P
-                  ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                  ? 'border-cyan-400 bg-cyan-500 text-slate-950'
                   : 'border-white/15 bg-slate-900 text-slate-300 hover:text-white'
               }`}
             >
               <Users className="h-3.5 w-3.5" />
-              <span>2 Players (No AI)</span>
+              <span>1v1 Boat Only (No AI)</span>
             </button>
           </div>
         )}
@@ -298,16 +288,12 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
               Answer {activeGradeInfo.label} Science Quiz questions for a{' '}
               <strong className="text-white">
                 {isSpeedboat
-                  ? '5s Hydro Boost (400 km/h)'
+                  ? '5s Hydro-Jet Boost (400 km/h)'
                   : isF1
                     ? '5s ERS + DRS Boost (390 km/h)'
                     : '5s Turbo Boost'}
               </strong>{' '}
-              {isSpeedboat
-                ? 'and to part incoming Tsunami waves!'
-                : is2P
-                  ? 'on your side of the split screen.'
-                  : 'to surge ahead of the pack.'}
+              {is2P ? 'on your side of the split screen.' : 'to surge ahead of the pack.'}
             </span>
           </p>
           {!is2P && isBayernLocked && (
@@ -345,16 +331,17 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
         {is2P ? (
           <div className="mt-3 space-y-1 text-xs text-slate-300">
             <div>
-              <strong className="text-amber-300">P1 (Left):</strong> W/S/A/D · Space Jump · 1–4 Quiz
+              <strong className="text-amber-300">P1 Boat (Left):</strong>{' '}
+              <strong className="text-white">W Move Forward</strong> · S Slow · A/D Steer · Space Jump · 1–4 Quiz
             </div>
             <div>
-              <strong className="text-sky-300">P2 (Right):</strong> Arrow Keys · / or RShift Jump ·
-              7–0 (or Numpad 1–4) Quiz
+              <strong className="text-sky-300">P2 Boat (Right):</strong>{' '}
+              <strong className="text-white">Arrow Up Forward</strong> · Down Slow · Left/Right Steer · / or RShift Jump · 7–0 Quiz
             </div>
           </div>
         ) : (
           <div className="mt-3 text-xs text-slate-400">
-            Controls: W / Up to accelerate · A / D to steer · Space to jump · 1–4 to answer quiz
+            Controls: W / Up to move forward · A / D to steer · Space to jump · 1–4 to answer quiz
           </div>
         )}
 
@@ -372,7 +359,7 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
             onClick={onStartRace}
             className={`flex h-12 flex-1 items-center justify-center gap-2.5 rounded-xl px-6 text-sm font-bold shadow-lg transition-colors sm:flex-initial ${
               isSpeedboat
-                ? 'bg-cyan-400 text-slate-950 hover:bg-cyan-300'
+                ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
                 : isF1
                   ? 'bg-rose-500 text-white hover:bg-rose-400'
                   : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
@@ -386,7 +373,7 @@ export const PreRaceOverlay: React.FC<PreRaceOverlayProps> = ({
               <Play className="h-4 w-4 fill-slate-950" />
             )}
             <span>
-              {isSpeedboat ? 'Launch Regatta' : isF1 ? 'Lights Out & Race' : 'Start Race'}
+              {isSpeedboat ? 'Launch 1v1 Boat' : isF1 ? 'Lights Out & Race' : 'Start Race'}
             </span>
           </button>
         </div>

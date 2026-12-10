@@ -368,7 +368,7 @@ export default function App() {
       } else if (position === 1 && accuracy >= 0.75 && timeRatio < 0.78) {
         rating = 'S';
         ratingTitle = isSpeedboat
-          ? 'Offshore Champion'
+          ? 'Regatta Champion'
           : isF1
             ? 'Grand Prix Champion'
             : 'Grand Tour Champion';
@@ -777,6 +777,7 @@ export default function App() {
   }, [clearCountdownTimers, clearQuizTimers, selectedEnv, syncEngineInput]);
 
   const openPreRace = useCallback(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
     soundEngine.playClick();
     soundEngine.startMusic();
     soundEngine.setRacingLoopActive(false);
@@ -802,17 +803,79 @@ export default function App() {
     nextQuizDelayP2Ref.current = initDelay + 0.8;
   }, []);
 
-  const handleSelectPlayerMode = useCallback((nextPlayerMode: PlayerMode) => {
-    soundEngine.playClick();
-    playerModeRef.current = nextPlayerMode;
-    setPlayerMode(nextPlayerMode);
-    if (nextPlayerMode === '1p') {
-      setActiveEditSlot(1);
+  const applyAutoClubTeamsForMode = useCallback((nextMode: GameMode) => {
+    if (!hasManualClubChoiceRef.current) {
+      const autoTeam = nextMode === 'f1' ? DEFAULT_F1_TEAM : DEFAULT_CLUB;
+      setSelectedClub(autoTeam);
+      setCustomization((prev) =>
+        prev.useClubColors
+          ? {
+              ...prev,
+              jerseyPrimary: autoTeam.primaryColor,
+              jerseySecondary: autoTeam.secondaryColor,
+              jerseyAccent: autoTeam.accentColor,
+              jerseyPattern: autoTeam.pattern,
+            }
+          : prev
+      );
     }
-    engineRef.current?.setPlayerMode(nextPlayerMode);
+    if (!hasManualClubChoiceP2Ref.current) {
+      const autoTeam2 = nextMode === 'f1' ? DEFAULT_F1_TEAM_P2 : DEFAULT_CLUB_P2;
+      setSelectedClubP2(autoTeam2);
+      setCustomizationP2((prev) =>
+        prev.useClubColors
+          ? {
+              ...prev,
+              bikeColor: autoTeam2.primaryColor,
+              helmetColor: autoTeam2.secondaryColor,
+              jerseyPrimary: autoTeam2.primaryColor,
+              jerseySecondary: autoTeam2.secondaryColor,
+              jerseyAccent: autoTeam2.accentColor,
+              jerseyPattern: autoTeam2.pattern,
+            }
+          : prev
+      );
+    }
   }, []);
 
+  const handleSelectPlayerMode = useCallback(
+    (nextPlayerMode: PlayerMode) => {
+      soundEngine.playClick();
+      playerModeRef.current = nextPlayerMode;
+      setPlayerMode(nextPlayerMode);
+
+      if (nextPlayerMode === '2p') {
+        // 1v1 is Boat Only (400 km/h Open Ocean, zero AI)
+        engineRef.current?.setPlayerMode('2p');
+        if (gameModeRef.current !== 'speedboat') {
+          gameModeRef.current = 'speedboat';
+          setGameMode('speedboat');
+          applyAutoClubTeamsForMode('speedboat');
+        }
+        const oceanEnv = ENVIRONMENT_MAP.ocean ?? envRef.current;
+        envRef.current = oceanEnv;
+        setSelectedEnv(oceanEnv);
+        engineRef.current?.setGameMode('speedboat', oceanEnv);
+      } else {
+        setActiveEditSlot(1);
+        engineRef.current?.setPlayerMode('1p');
+        if (gameModeRef.current === 'speedboat') {
+          gameModeRef.current = 'cycling';
+          setGameMode('cycling');
+          applyAutoClubTeamsForMode('cycling');
+          const nextEnv =
+            envRef.current.id === 'ocean' ? (ENVIRONMENT_MAP.city ?? DEFAULT_ENV) : envRef.current;
+          envRef.current = nextEnv;
+          setSelectedEnv(nextEnv);
+          engineRef.current?.setGameMode('cycling', nextEnv);
+        }
+      }
+    },
+    [applyAutoClubTeamsForMode]
+  );
+
   const beginRaceFromPreRace = useCallback(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
     clearQuizTimers();
     clearCountdownTimers();
     const isF1 = gameModeRef.current === 'f1';
@@ -916,9 +979,16 @@ export default function App() {
     setScreen('menu');
   }, [clearCountdownTimers, clearQuizTimers]);
 
-  // Keyboard bindings (1P vs 2P Human vs Human split controls)
+  // Keyboard bindings (1P vs 2P Boat-Only split controls; W moves forward reliably)
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
       const code = e.code;
 
       if (screenRef.current === 'prerace') {
@@ -953,13 +1023,17 @@ export default function App() {
         }
       }
 
-      if (screenRef.current !== 'racing' && screenRef.current !== 'countdown') return;
+      const activeRacePhase =
+        screenRef.current === 'racing' ||
+        screenRef.current === 'countdown' ||
+        screenRef.current === 'prerace';
+      if (!activeRacePhase) return;
 
       const is2P = playerModeRef.current === '2p';
 
       if (!is2P) {
         // 1-Player Mode: WASD + Arrows + Space + 1-4 / Numpad1-4
-        if (quizRef.current?.status === 'answering') {
+        if (screenRef.current === 'racing' && quizRef.current?.status === 'answering') {
           if (code === 'Digit1' || code === 'Numpad1') handleAnswerForSlot(1, 0);
           if (code === 'Digit2' || code === 'Numpad2') handleAnswerForSlot(1, 1);
           if (code === 'Digit3' || code === 'Numpad3') handleAnswerForSlot(1, 2);
@@ -982,25 +1056,27 @@ export default function App() {
           e.preventDefault();
           keyInputRef.current.right = true;
         }
-        if (code === 'Space') {
+        if (code === 'Space' && screenRef.current !== 'prerace') {
           e.preventDefault();
           keyInputRef.current.jump = true;
         }
       } else {
-        // 2-Player Split Controls (Zero conflict):
+        // 1v1 Boat-Only Split Controls (Zero conflict):
         // P1: W/S/A/D + Space + Digit1-4
         // P2: Arrow Keys + Slash/ShiftRight/Numpad0 + Digit7-0 or Numpad1-4
-        if (quizRef.current?.status === 'answering') {
-          if (code === 'Digit1') handleAnswerForSlot(1, 0);
-          if (code === 'Digit2') handleAnswerForSlot(1, 1);
-          if (code === 'Digit3') handleAnswerForSlot(1, 2);
-          if (code === 'Digit4') handleAnswerForSlot(1, 3);
-        }
-        if (quizP2Ref.current?.status === 'answering') {
-          if (code === 'Digit7' || code === 'Numpad1') handleAnswerForSlot(2, 0);
-          if (code === 'Digit8' || code === 'Numpad2') handleAnswerForSlot(2, 1);
-          if (code === 'Digit9' || code === 'Numpad3') handleAnswerForSlot(2, 2);
-          if (code === 'Digit0' || code === 'Numpad4') handleAnswerForSlot(2, 3);
+        if (screenRef.current === 'racing') {
+          if (quizRef.current?.status === 'answering') {
+            if (code === 'Digit1') handleAnswerForSlot(1, 0);
+            if (code === 'Digit2') handleAnswerForSlot(1, 1);
+            if (code === 'Digit3') handleAnswerForSlot(1, 2);
+            if (code === 'Digit4') handleAnswerForSlot(1, 3);
+          }
+          if (quizP2Ref.current?.status === 'answering') {
+            if (code === 'Digit7' || code === 'Numpad1') handleAnswerForSlot(2, 0);
+            if (code === 'Digit8' || code === 'Numpad2') handleAnswerForSlot(2, 1);
+            if (code === 'Digit9' || code === 'Numpad3') handleAnswerForSlot(2, 2);
+            if (code === 'Digit0' || code === 'Numpad4') handleAnswerForSlot(2, 3);
+          }
         }
 
         if (code === 'KeyW') {
@@ -1019,7 +1095,7 @@ export default function App() {
           e.preventDefault();
           keyInputRef.current.right = true;
         }
-        if (code === 'Space') {
+        if (code === 'Space' && screenRef.current !== 'prerace') {
           e.preventDefault();
           keyInputRef.current.jump = true;
         }
@@ -1040,7 +1116,10 @@ export default function App() {
           e.preventDefault();
           keyInputP2Ref.current.right = true;
         }
-        if (code === 'Slash' || code === 'ShiftRight' || code === 'Numpad0') {
+        if (
+          (code === 'Slash' || code === 'ShiftRight' || code === 'Numpad0') &&
+          screenRef.current !== 'prerace'
+        ) {
           e.preventDefault();
           keyInputP2Ref.current.jump = true;
         }
@@ -1075,11 +1154,26 @@ export default function App() {
       syncEngineInput();
     };
 
+    const onWindowBlur = () => {
+      const blank: InputState = {
+        accelerate: false,
+        brake: false,
+        jump: false,
+        left: false,
+        right: false,
+      };
+      keyInputRef.current = { ...blank };
+      keyInputP2Ref.current = { ...blank };
+      syncEngineInput();
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [
     beginRaceFromPreRace,
@@ -1163,50 +1257,41 @@ export default function App() {
     engineRef.current?.loadEnvironment(env);
   }, []);
 
-  const handleSelectGameMode = useCallback((nextMode: GameMode) => {
-    soundEngine.playClick();
-    setGameMode(nextMode);
-    if (!hasManualClubChoiceRef.current) {
-      const autoTeam = nextMode === 'f1' ? DEFAULT_F1_TEAM : DEFAULT_CLUB;
-      setSelectedClub(autoTeam);
-      setCustomization((prev) =>
-        prev.useClubColors
-          ? {
-              ...prev,
-              jerseyPrimary: autoTeam.primaryColor,
-              jerseySecondary: autoTeam.secondaryColor,
-              jerseyAccent: autoTeam.accentColor,
-              jerseyPattern: autoTeam.pattern,
-            }
-          : prev
-      );
-    }
-    if (!hasManualClubChoiceP2Ref.current) {
-      const autoTeam2 = nextMode === 'f1' ? DEFAULT_F1_TEAM_P2 : DEFAULT_CLUB_P2;
-      setSelectedClubP2(autoTeam2);
-      setCustomizationP2((prev) =>
-        prev.useClubColors
-          ? {
-              ...prev,
-              bikeColor: autoTeam2.primaryColor,
-              helmetColor: autoTeam2.secondaryColor,
-              jerseyPrimary: autoTeam2.primaryColor,
-              jerseySecondary: autoTeam2.secondaryColor,
-              jerseyAccent: autoTeam2.accentColor,
-              jerseyPattern: autoTeam2.pattern,
-            }
-          : prev
-      );
-    }
-    engineRef.current?.setGameMode(nextMode);
-    if (nextMode === 'speedboat' && envRef.current.id !== 'ocean') {
-      setSelectedEnv(ENVIRONMENT_MAP.ocean);
-      engineRef.current?.loadEnvironment(ENVIRONMENT_MAP.ocean);
-    } else if (nextMode !== 'speedboat' && envRef.current.id === 'ocean') {
-      setSelectedEnv(ENVIRONMENT_MAP.city);
-      engineRef.current?.loadEnvironment(ENVIRONMENT_MAP.city);
-    }
-  }, []);
+  const handleSelectGameMode = useCallback(
+    (nextMode: GameMode) => {
+      soundEngine.playClick();
+      gameModeRef.current = nextMode;
+      setGameMode(nextMode);
+      applyAutoClubTeamsForMode(nextMode);
+
+      if (nextMode === 'speedboat') {
+        // Boat mode is strictly 1v1 (2P No AI) on Open Ocean
+        if (playerModeRef.current !== '2p') {
+          playerModeRef.current = '2p';
+          setPlayerMode('2p');
+          engineRef.current?.setPlayerMode('2p');
+        }
+        const oceanEnv = ENVIRONMENT_MAP.ocean ?? envRef.current;
+        envRef.current = oceanEnv;
+        setSelectedEnv(oceanEnv);
+        engineRef.current?.setGameMode('speedboat', oceanEnv);
+      } else {
+        // Cycling and F1 run in 1P vs AI mode
+        if (playerModeRef.current !== '1p') {
+          playerModeRef.current = '1p';
+          setPlayerMode('1p');
+          setActiveEditSlot(1);
+          engineRef.current?.setPlayerMode('1p');
+        }
+        const nextEnv =
+          envRef.current.id === 'ocean' ? (ENVIRONMENT_MAP.city ?? DEFAULT_ENV) : envRef.current;
+        envRef.current = nextEnv;
+        setSelectedEnv(nextEnv);
+        engineRef.current?.setGameMode(nextMode, nextEnv);
+      }
+    },
+    [applyAutoClubTeamsForMode]
+  );
 
   const handleToggleMute = useCallback(() => {
     soundEngine.unlock();
@@ -1346,7 +1431,7 @@ export default function App() {
         />
       )}
 
-      {/* Pre-Race Starting Grid Countdown (F1 5-Red-Lights / Cycling 3-2-1) */}
+      {/* Pre-Race Starting Grid Countdown (F1 5-Red-Lights / 1v1 Boat & Cycling 3-2-1) */}
       {screen === 'countdown' && countdownState && (
         <div className="pointer-events-none fixed inset-0 z-30 flex items-start justify-center pt-10 sm:pt-14">
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/15 bg-slate-950/88 px-7 py-5 shadow-2xl">
@@ -1384,21 +1469,19 @@ export default function App() {
               <>
                 <div
                   className={`text-[11px] font-bold uppercase tracking-[0.2em] ${
-                    gameMode === 'speedboat' ? 'text-cyan-400' : 'text-amber-400'
+                    gameMode === 'speedboat' ? 'text-cyan-300' : 'text-amber-400'
                   }`}
                 >
-                  {gameMode === 'speedboat' ? 'Offshore Starting Gate' : 'Starting Line'} ·{' '}
-                  {selectedEnv.name}
-                  {playerMode === '2p' ? ' · 2P NO AI' : ''}
+                  {gameMode === 'speedboat'
+                    ? `1v1 Boat Only Regatta · ${selectedEnv.name} · 400 KM/H`
+                    : `Starting Line · ${selectedEnv.name}${playerMode === '2p' ? ' · 2P NO AI' : ''}`}
                 </div>
                 <div className="font-display font-mono-tabular text-6xl font-bold leading-none text-white sm:text-7xl">
                   {countdownState.label}
                 </div>
                 <div className="text-[11px] text-slate-400">
                   {gameMode === 'speedboat'
-                    ? playerMode === '2p'
-                      ? 'P1 hold W · P2 hold Arrow Up to open throttle · Esc to cancel'
-                      : 'Hold W / Arrow Up to launch at full throttle · Esc to cancel'
+                    ? 'P1 hold W · P2 hold Arrow Up to launch · Esc to cancel'
                     : playerMode === '2p'
                       ? 'P1 hold W · P2 hold Arrow Up to sprint · Esc to cancel'
                       : 'Hold W / Arrow Up to sprint off the line · Esc to cancel'}

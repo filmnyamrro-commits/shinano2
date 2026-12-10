@@ -69,20 +69,20 @@ export const ClubSelectionModal: React.FC<ClubSelectionModalProps> = ({
             </button>
             <div>
               <h2 className="font-display text-xl font-bold text-white sm:text-2xl">
-                {gameMode === 'f1' || gameMode === 'speedboat'
-                  ? 'SELECT RACING TEAM'
-                  : 'SELECT TEAM OR NATION'}
+                {gameMode === 'speedboat'
+                  ? 'SELECT BOAT RACING TEAM'
+                  : gameMode === 'f1'
+                    ? 'SELECT RACING TEAM'
+                    : 'SELECT TEAM OR NATION'}
               </h2>
               <p className="text-xs text-slate-400">
                 {playerMode === '2p'
-                  ? `Configuring Player ${activePlayerSlot} team livery, crest & ${
-                      gameMode === 'speedboat' ? 'hull colors' : 'rider kit'
+                  ? `Configuring Player ${activePlayerSlot} ${
+                      gameMode === 'speedboat' ? 'speedboat hull livery, crest & pilot kit' : 'team livery, crest & rider kit'
                     }`
-                  : gameMode === 'speedboat'
-                    ? 'Pick a football club, national team, or racing team for your speedboat hull & pilot suit'
-                    : gameMode === 'f1'
-                      ? 'Pick a Formula 1 team, football club, or national team for your F1 livery & suit'
-                      : 'Pick a football club, national team, or Formula 1 team for your jersey & crest'}
+                  : gameMode === 'f1'
+                    ? 'Pick a Formula 1 team, football club, or national team for your F1 livery & suit'
+                    : 'Pick a football club, national team, or Formula 1 team for your jersey & crest'}
               </p>
             </div>
           </div>

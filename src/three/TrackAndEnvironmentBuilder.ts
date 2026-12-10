@@ -497,6 +497,9 @@ export function buildTrackAndEnvironment(
   group.add(roadMesh);
   disposables.push(roadGeo, surfaceTex, roadMat);
 
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+
   if (isWaterTrack) {
     // 1b-ocean. Floating Regatta Lane Marker Buoys lining both edges of the ocean raceway
     const buoyCount = isHighSpeed ? 260 : 140;
@@ -887,8 +890,6 @@ export function buildTrackAndEnvironment(
   disposables.push(trussMat, pillarGeo, trussTopBarGeo, finishTex, finishBannerGeo, finishBannerMat, stripGeo, stripMat);
 
   // Cheering Fans & Trackside Crowd (Start Grid, Trackside Fan Zones, Stadium Stands, Finish Line)
-  const dummy = new THREE.Object3D();
-  const color = new THREE.Color();
   const fRight = new THREE.Vector3().crossVectors(up, fTan).normalize();
 
   const fans: FanEntry[] = [];
