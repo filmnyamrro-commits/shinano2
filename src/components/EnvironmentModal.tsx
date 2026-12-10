@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  Anchor,
   ArrowLeft,
   Building2,
   Check,
@@ -34,6 +35,7 @@ const ENV_ICONS: Record<EnvironmentId, React.ReactNode> = {
   coastal: <Waves className="h-5 w-5 text-cyan-400" />,
   snow: <Snowflake className="h-5 w-5 text-sky-300" />,
   night: <MoonStar className="h-5 w-5 text-violet-400" />,
+  ocean: <Anchor className="h-5 w-5 text-cyan-300" />,
 };
 
 export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
@@ -66,6 +68,7 @@ export const EnvironmentModal: React.FC<EnvironmentModalProps> = ({
             </h2>
             <p className="text-xs text-slate-400">
               {ENVIRONMENTS.length} courses · Preview each 3D track live before racing
+              {gameMode === 'speedboat' ? ' · 400 km/h Ocean Waterway' : ''}
             </p>
           </div>
         </div>

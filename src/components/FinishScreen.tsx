@@ -67,7 +67,12 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
                   <Users className="h-3.5 w-3.5" />
                   <span>
                     2-Player No AI · {summary.environment.name}
-                    {summary.gameMode === 'f1' ? ' · Formula 1 GP' : ''} · Grade {summary.grade}
+                    {summary.gameMode === 'speedboat'
+                      ? ' · Speedboat 400'
+                      : summary.gameMode === 'f1'
+                        ? ' · Formula 1 GP'
+                        : ''}{' '}
+                    · Grade {summary.grade}
                   </span>
                 </div>
                 <h2 className="font-display text-2xl font-bold text-white">{headline}</h2>
@@ -282,8 +287,12 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
             <div>
               <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
                 {summary.environment.name}
-                {summary.gameMode === 'f1' ? ' · Formula 1 GP' : ''} · Grade {summary.grade} ·{' '}
-                {getDifficultyConfig(summary.difficulty).label}
+                {summary.gameMode === 'speedboat'
+                  ? ' · Speedboat 400'
+                  : summary.gameMode === 'f1'
+                    ? ' · Formula 1 GP'
+                    : ''}{' '}
+                · Grade {summary.grade} · {getDifficultyConfig(summary.difficulty).label}
               </div>
               <h2 className="font-display text-2xl font-bold text-white">
                 {!summary.completed
@@ -412,7 +421,11 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
             <div className="rounded-xl border border-white/10 bg-slate-950/70 p-3.5">
               <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <span>
-                  {summary.gameMode === 'f1' ? 'Final Grand Prix Grid' : 'Final Peloton Standings'}
+                  {summary.gameMode === 'speedboat'
+                    ? 'Final Regatta Standings'
+                    : summary.gameMode === 'f1'
+                      ? 'Final Grand Prix Grid'
+                      : 'Final Peloton Standings'}
                 </span>
                 <span>Time / Gap</span>
               </div>
@@ -488,7 +501,7 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
             <div className="rounded-xl border border-white/10 bg-slate-950/70 p-3 text-center">
               <div className="flex items-center justify-center gap-1 text-[11px] text-sky-400">
                 <Zap className="h-3.5 w-3.5" />
-                Turbo Boosts
+                {summary.gameMode === 'speedboat' ? 'Hydro Boosts' : 'Turbo Boosts'}
               </div>
               <div className="font-mono-tabular mt-1 text-base font-bold text-white">
                 {summary.totalBoosts}
@@ -497,7 +510,9 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/70 px-4 py-2.5 text-xs">
-            <span className="text-slate-400">Track Obstacles</span>
+            <span className="text-slate-400">
+              {summary.gameMode === 'speedboat' ? 'Ocean Hazards' : 'Track Obstacles'}
+            </span>
             <span className="font-mono-tabular font-bold text-white">
               {summary.obstaclesCleared} cleared ·{' '}
               <span className={summary.obstaclesHit > 0 ? 'text-rose-400' : 'text-emerald-400'}>

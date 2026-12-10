@@ -17,6 +17,7 @@ import { getEffectiveEnvironment } from '../data/environments';
 import { FOOTBALL_CLUBS } from '../data/footballClubs';
 import { BikeAndCyclistRig, buildBikeAndCyclist } from './BikeAndCyclistBuilder';
 import { buildF1Car } from './F1CarBuilder';
+import { buildSpeedboat } from './SpeedboatBuilder';
 import { buildTrackAndEnvironment, TrackData } from './TrackAndEnvironmentBuilder';
 import { createRiderTagTexture } from './textures';
 import { RaceEffects } from './RaceEffects';
@@ -39,6 +40,7 @@ const _meteorPos = new THREE.Vector3();
 const _meteorTan = new THREE.Vector3();
 const _meteorRight = new THREE.Vector3();
 const _midPos = new THREE.Vector3();
+const _waveGrad = { dx: 0, dz: 0 };
 
 const RIVAL_POOL_IDS = [
   'barcelona',
@@ -68,6 +70,7 @@ const OPPONENT_FRAMES: FrameStyle[] = ['aero-road', 'time-trial', 'aero-road', '
 const OPPONENT_PACES = [17.25, 16.6, 15.95, 15.35] as const;
 const OPPONENT_START_DIST = [11.0, 9.2, 7.6, 6.0] as const;
 const F1_OPPONENT_PACES = [90.2, 87.2, 84.0, 80.5] as const;
+const SPEEDBOAT_OPPONENT_PACES = [96.5, 93.0, 89.5, 86.0] as const;
 const F1_OPPONENT_START_DIST = [24.0, 19.0, 14.5, 10.5] as const;
 const OPPONENT_START_LANE = [-2.1, 2.1, -1.0, 1.3] as const;
 const F1_OPPONENT_START_LANE = [-4.4, 4.4, -2.2, 2.4] as const;
@@ -112,6 +115,8 @@ interface HumanRacerState {
   windStreakData: { x: number; y: number; z: number; speed: number }[];
   meteorGroup: THREE.Group;
   meteorTargetMesh: THREE.Mesh;
+  tsunamiGroup: THREE.Group;
+  tsunamiTargetMesh: THREE.Mesh;
   distanceMeters: number;
   lateralOffset: number;
   lateralVel: number;
@@ -485,6 +490,78 @@ export class RacingEngine {
     return { meteorGroup, meteorTargetMesh };
   }
 
+  private createTsunamiVisuals(): {
+    tsunamiGroup: THREE.Group;
+    tsunamiTargetMesh: THREE.Mesh;
+  } {
+    const tsunamiGroup = new THREE.Group();
+
+    const waveBodyMat = new THREE.MeshStandardMaterial({
+      color: '#0284c7',
+      emissive: '#0369a1',
+      emissiveIntensity: 0.35,
+      roughness: 0.2,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: '#f0f9ff',
+      emissive: '#bae6fd',
+      emissiveIntensity: 0.25,
+      roughness: 0.45,
+    });
+
+    // Wide surging ocean base wall
+    const baseWall = new THREE.Mesh(new THREE.BoxGeometry(11.4, 2.4, 3.8), waveBodyMat);
+    baseWall.position.set(0, 1.2, 0);
+    tsunamiGroup.add(baseWall);
+
+    // Towering curling wave barrel
+    const barrelGeo = new THREE.CylinderGeometry(3.2, 4.1, 11.4, 18, 1, false, 0, Math.PI * 0.72);
+    barrelGeo.rotateZ(Math.PI / 2);
+    const barrelMesh = new THREE.Mesh(barrelGeo, waveBodyMat);
+    barrelMesh.position.set(0, 3.3, 0.2);
+    barrelMesh.rotation.x = -0.32;
+    tsunamiGroup.add(barrelMesh);
+
+    // White curling foam crest lip
+    const crestGeo = new THREE.CylinderGeometry(0.95, 1.15, 11.6, 14);
+    crestGeo.rotateZ(Math.PI / 2);
+    const crestMesh = new THREE.Mesh(crestGeo, foamMat);
+    crestMesh.position.set(0, 5.75, -1.65);
+    tsunamiGroup.add(crestMesh);
+
+    // Boiling whitewater foam rollers along the base
+    [-4.2, -2.1, 0, 2.1, 4.2].forEach((fx) => {
+      const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), foamMat);
+      puff.position.set(fx, 0.75, -1.85);
+      puff.scale.set(1.2, 0.85, 1.1);
+      tsunamiGroup.add(puff);
+    });
+
+    tsunamiGroup.visible = false;
+    tsunamiGroup.frustumCulled = false;
+    this.scene.add(tsunamiGroup);
+
+    const tsunamiTargetMesh = new THREE.Mesh(
+      new THREE.RingGeometry(1.25, 2.95, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#06b6d4',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      })
+    );
+    tsunamiTargetMesh.rotation.x = -Math.PI / 2;
+    tsunamiTargetMesh.visible = false;
+    tsunamiTargetMesh.frustumCulled = false;
+    this.scene.add(tsunamiTargetMesh);
+
+    return { tsunamiGroup, tsunamiTargetMesh };
+  }
+
   private formatTagLabel(slot: 1 | 2, custom: CyclistCustomization, club: FootballClub): string {
     const name = custom.playerName.trim();
     if (name) {
@@ -513,7 +590,11 @@ export class RacingEngine {
       depthWrite: false,
     });
     const tagSprite = new THREE.Sprite(tagMat);
-    tagSprite.position.set(0, this.gameMode === 'f1' ? 1.48 : 2.02, 0);
+    tagSprite.position.set(
+      0,
+      this.gameMode === 'speedboat' ? 1.65 : this.gameMode === 'f1' ? 1.48 : 2.02,
+      0
+    );
     tagSprite.scale.set(0.95, 0.27, 1);
     tagSprite.visible = false;
     rig.root.add(tagSprite);
@@ -527,6 +608,7 @@ export class RacingEngine {
 
     const wind = this.createWindStreaksMesh();
     const meteor = this.createMeteorVisuals();
+    const tsunami = this.createTsunamiVisuals();
 
     return {
       slot,
@@ -541,6 +623,8 @@ export class RacingEngine {
       windStreakData: wind.data,
       meteorGroup: meteor.meteorGroup,
       meteorTargetMesh: meteor.meteorTargetMesh,
+      tsunamiGroup: tsunami.tsunamiGroup,
+      tsunamiTargetMesh: tsunami.tsunamiTargetMesh,
       distanceMeters: 4,
       lateralOffset: 0,
       lateralVel: 0,
@@ -773,6 +857,9 @@ export class RacingEngine {
     raceNumber: string
   ): BikeAndCyclistRig {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    if (this.gameMode === 'speedboat') {
+      return buildSpeedboat(custom, club, raceNumber, maxAniso);
+    }
     return this.gameMode === 'f1'
       ? buildF1Car(custom, club, raceNumber, maxAniso)
       : buildBikeAndCyclist(custom, club, raceNumber, maxAniso);
@@ -815,13 +902,19 @@ export class RacingEngine {
       const mat = p.tagSprite.material as THREE.SpriteMaterial;
       mat.map = nextTex;
       mat.needsUpdate = true;
-      p.tagSprite.position.set(0, this.gameMode === 'f1' ? 1.48 : 2.02, 0);
+      p.tagSprite.position.set(
+        0,
+        this.gameMode === 'speedboat' ? 1.65 : this.gameMode === 'f1' ? 1.48 : 2.02,
+        0
+      );
     });
   }
 
   public setGameMode(nextGameMode: GameMode): void {
     if (this.gameMode === nextGameMode) return;
     this.gameMode = nextGameMode;
+
+    const tagY = nextGameMode === 'speedboat' ? 1.65 : nextGameMode === 'f1' ? 1.48 : 2.02;
 
     // Rebuild P1 & P2 rigs
     this.players.forEach((p) => {
@@ -834,7 +927,7 @@ export class RacingEngine {
         p.club,
         p.custom.raceNumber || (p.slot === 1 ? '10' : '22')
       );
-      p.tagSprite.position.set(0, nextGameMode === 'f1' ? 1.48 : 2.02, 0);
+      p.tagSprite.position.set(0, tagY, 0);
       nextRig.root.add(p.tagSprite);
       this.scene.add(nextRig.root);
       p.rig = nextRig;
@@ -871,18 +964,20 @@ export class RacingEngine {
       mat.map = nextTagTex;
       mat.needsUpdate = true;
 
-      opp.tagSprite.position.set(0, nextGameMode === 'f1' ? 1.48 : 2.02, 0);
+      opp.tagSprite.position.set(0, tagY, 0);
       nextRig.root.add(opp.tagSprite);
       nextRig.root.visible = this.mode !== 'showcase' && this.playerMode === '1p';
       this.scene.add(nextRig.root);
       opp.rig = nextRig;
       opp.baseCruiseMps =
-        nextGameMode === 'f1'
-          ? F1_OPPONENT_PACES[idx % F1_OPPONENT_PACES.length]
-          : OPPONENT_PACES[idx % OPPONENT_PACES.length];
+        nextGameMode === 'speedboat'
+          ? SPEEDBOAT_OPPONENT_PACES[idx % SPEEDBOAT_OPPONENT_PACES.length]
+          : nextGameMode === 'f1'
+            ? F1_OPPONENT_PACES[idx % F1_OPPONENT_PACES.length]
+            : OPPONENT_PACES[idx % OPPONENT_PACES.length];
     });
 
-    // Reload track with scaled GP distance for F1 vs Cycling
+    // Reload track with scaled distance / ocean course for current mode
     this.loadEnvironment(this.baseEnv);
   }
 
@@ -912,7 +1007,11 @@ export class RacingEngine {
         depthWrite: false,
       });
       const tagSprite = new THREE.Sprite(tagMat);
-      tagSprite.position.set(0, this.gameMode === 'f1' ? 1.48 : 2.02, 0);
+      tagSprite.position.set(
+        0,
+        this.gameMode === 'speedboat' ? 1.65 : this.gameMode === 'f1' ? 1.48 : 2.02,
+        0
+      );
       tagSprite.scale.set(0.95, 0.27, 1);
       rig.root.add(tagSprite);
       rig.root.visible = this.mode !== 'showcase' && this.playerMode === '1p';
@@ -928,9 +1027,11 @@ export class RacingEngine {
         tagSprite,
         tagTex,
         baseCruiseMps:
-          this.gameMode === 'f1'
-            ? F1_OPPONENT_PACES[idx % F1_OPPONENT_PACES.length]
-            : OPPONENT_PACES[idx % OPPONENT_PACES.length],
+          this.gameMode === 'speedboat'
+            ? SPEEDBOAT_OPPONENT_PACES[idx % SPEEDBOAT_OPPONENT_PACES.length]
+            : this.gameMode === 'f1'
+              ? F1_OPPONENT_PACES[idx % F1_OPPONENT_PACES.length]
+              : OPPONENT_PACES[idx % OPPONENT_PACES.length],
         preferredLane: OPPONENT_START_LANE[idx % OPPONENT_START_LANE.length],
         distanceMeters: OPPONENT_START_DIST[idx % OPPONENT_START_DIST.length],
         lateralOffset: OPPONENT_START_LANE[idx % OPPONENT_START_LANE.length],
@@ -1030,6 +1131,8 @@ export class RacingEngine {
 
   public resetRaceState(): void {
     const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = isF1 || isSpeedboat;
     const is2P = this.playerMode === '2p';
     this.elapsedSeconds = 0;
     this.finishTriggered = false;
@@ -1039,8 +1142,8 @@ export class RacingEngine {
     this.effects.reset();
 
     this.players.forEach((p, idx) => {
-      p.distanceMeters = isF1 ? 5.5 : 4;
-      p.lateralOffset = is2P ? (idx === 0 ? (isF1 ? -2.4 : -1.35) : isF1 ? 2.4 : 1.35) : 0;
+      p.distanceMeters = isHighSpeed ? 5.5 : 4;
+      p.lateralOffset = is2P ? (idx === 0 ? (isHighSpeed ? -2.4 : -1.35) : isHighSpeed ? 2.4 : 1.35) : 0;
       p.lateralVel = 0;
       p.speedMps = 0;
       p.prevSpeedMps = 0;
@@ -1065,6 +1168,8 @@ export class RacingEngine {
       p.meteorFlingBackSpeed = 0;
       p.meteorGroup.visible = false;
       p.meteorTargetMesh.visible = false;
+      p.tsunamiGroup.visible = false;
+      p.tsunamiTargetMesh.visible = false;
       p.splashCooldown = 0;
       p.obstaclesHit = 0;
       p.obstaclesCleared = 0;
@@ -1087,13 +1192,15 @@ export class RacingEngine {
     });
 
     this.opponents.forEach((opp, idx) => {
-      opp.baseCruiseMps = isF1
-        ? F1_OPPONENT_PACES[idx % F1_OPPONENT_PACES.length]
-        : OPPONENT_PACES[idx % OPPONENT_PACES.length];
-      opp.distanceMeters = isF1
+      opp.baseCruiseMps = isSpeedboat
+        ? SPEEDBOAT_OPPONENT_PACES[idx % SPEEDBOAT_OPPONENT_PACES.length]
+        : isF1
+          ? F1_OPPONENT_PACES[idx % F1_OPPONENT_PACES.length]
+          : OPPONENT_PACES[idx % OPPONENT_PACES.length];
+      opp.distanceMeters = isHighSpeed
         ? F1_OPPONENT_START_DIST[idx % F1_OPPONENT_START_DIST.length]
         : OPPONENT_START_DIST[idx % OPPONENT_START_DIST.length];
-      opp.lateralOffset = isF1
+      opp.lateralOffset = isHighSpeed
         ? F1_OPPONENT_START_LANE[idx % F1_OPPONENT_START_LANE.length]
         : OPPONENT_START_LANE[idx % OPPONENT_START_LANE.length];
       opp.targetLateralOffset = opp.lateralOffset;
@@ -1123,7 +1230,8 @@ export class RacingEngine {
     const p = this.players[slot - 1];
     p.penaltyTimer = 0;
     p.boostTimer = durationSec;
-    const minBoostSpeed = this.gameMode === 'f1' ? 100.0 : 19.5;
+    const minBoostSpeed =
+      this.gameMode === 'speedboat' ? 104.0 : this.gameMode === 'f1' ? 100.0 : 19.5;
     if (p.speedMps < minBoostSpeed) {
       p.speedMps = minBoostSpeed;
     }
@@ -1139,15 +1247,15 @@ export class RacingEngine {
         _tan.y,
         _tan.z,
         yaw,
-        this.gameMode === 'f1'
+        this.gameMode !== 'cycling'
       );
     }
   }
 
   private triggerCrashFlick(p: HumanRacerState, spinDir: number, intensity = 1): void {
-    const isF1 = this.gameMode === 'f1';
+    const isHighSpeed = this.gameMode !== 'cycling';
     const launchVel =
-      (isF1
+      (isHighSpeed
         ? Math.max(10.8, Math.min(p.speedMps * 0.24, 15.2))
         : Math.max(9.0, Math.min(p.speedMps * 0.65, 13.4))) * intensity;
     p.verticalVel = Math.max(p.verticalVel, launchVel);
@@ -1160,7 +1268,7 @@ export class RacingEngine {
     p.obstacleAlert = 'hit';
     p.obstacleAlertTimer = 1.75;
     p.shakeTimer = 0.42;
-    p.shakeIntensity = isF1 ? 0.34 : 0.26;
+    p.shakeIntensity = isHighSpeed ? 0.34 : 0.26;
     this.effects.emitCrashSparks(p.rig.root.position.x, p.rig.root.position.y, p.rig.root.position.z);
     soundEngine.playObstacleHit();
   }
@@ -1168,17 +1276,23 @@ export class RacingEngine {
   public startMeteorStrike(countdownSec = 3.6, slot: 1 | 2 = 1): void {
     if (this.mode !== 'racing' || this.finishTriggered || !this.track) return;
     const p = this.players[slot - 1];
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode !== 'cycling';
     p.meteorPhase = 'incoming';
     p.meteorDuration = countdownSec;
     p.meteorTimer = countdownSec;
     p.meteorImpactDist = Math.min(
-      p.distanceMeters + (this.gameMode === 'f1' ? 14 : 6),
+      p.distanceMeters + (isHighSpeed ? 14 : 6),
       this.track.totalLength * 0.96
     );
     p.meteorImpactLat = p.lateralOffset;
-    p.obstacleAlert = 'meteor_incoming';
+    p.obstacleAlert = isSpeedboat ? 'tsunami_incoming' : 'meteor_incoming';
     p.obstacleAlertTimer = countdownSec;
-    soundEngine.playMeteorWarning();
+    if (isSpeedboat) {
+      soundEngine.playTsunamiWarning();
+    } else {
+      soundEngine.playMeteorWarning();
+    }
   }
 
   public accelerateMeteorImpact(slot: 1 | 2 = 1): void {
@@ -1190,71 +1304,103 @@ export class RacingEngine {
 
   public cancelMeteorFling(slot: 1 | 2 = 1): void {
     const p = this.players[slot - 1];
-    const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode !== 'cycling';
     if (p.meteorPhase === 'incoming') {
       p.meteorPhase = 'none';
       p.meteorTimer = 0;
       p.meteorGroup.visible = false;
       p.meteorTargetMesh.visible = false;
-      p.obstacleAlert = 'meteor_canceled';
+      p.tsunamiGroup.visible = false;
+      p.tsunamiTargetMesh.visible = false;
+      p.obstacleAlert = isSpeedboat ? 'tsunami_canceled' : 'meteor_canceled';
       p.obstacleAlertTimer = 2.0;
       p.boostTimer = Math.max(p.boostTimer, 2.2);
-      this.effects.emitMeteorCancel(
-        p.rig.root.position.x,
-        p.rig.root.position.y,
-        p.rig.root.position.z,
-        p.rig.root.rotation.y
-      );
-      soundEngine.playMeteorCancel();
+      if (isSpeedboat) {
+        this.effects.emitTsunamiCancel(
+          p.rig.root.position.x,
+          p.rig.root.position.y,
+          p.rig.root.position.z,
+          p.rig.root.rotation.y
+        );
+        soundEngine.playTsunamiCancel();
+      } else {
+        this.effects.emitMeteorCancel(
+          p.rig.root.position.x,
+          p.rig.root.position.y,
+          p.rig.root.position.z,
+          p.rig.root.rotation.y
+        );
+        soundEngine.playMeteorCancel();
+      }
     } else if (p.meteorFlingTimer > 0) {
       p.meteorFlingTimer = 0;
       p.meteorFlingBackSpeed = 0;
       p.verticalVel = Math.min(p.verticalVel, -1.5);
       p.wobbleTimer = 0;
-      p.speedMps = Math.max(p.speedMps, isF1 ? 82.0 : 17.5);
+      p.speedMps = Math.max(p.speedMps, isSpeedboat ? 88.0 : isHighSpeed ? 82.0 : 17.5);
       p.boostTimer = Math.max(p.boostTimer, 2.5);
-      p.obstacleAlert = 'meteor_canceled';
+      p.obstacleAlert = isSpeedboat ? 'tsunami_canceled' : 'meteor_canceled';
       p.obstacleAlertTimer = 2.2;
-      this.effects.emitMeteorCancel(
-        p.rig.root.position.x,
-        p.rig.root.position.y,
-        p.rig.root.position.z,
-        p.rig.root.rotation.y
-      );
-      soundEngine.playMeteorCancel();
+      if (isSpeedboat) {
+        this.effects.emitTsunamiCancel(
+          p.rig.root.position.x,
+          p.rig.root.position.y,
+          p.rig.root.position.z,
+          p.rig.root.rotation.y
+        );
+        soundEngine.playTsunamiCancel();
+      } else {
+        this.effects.emitMeteorCancel(
+          p.rig.root.position.x,
+          p.rig.root.position.y,
+          p.rig.root.position.z,
+          p.rig.root.rotation.y
+        );
+        soundEngine.playMeteorCancel();
+      }
     }
   }
 
   private executeMeteorImpact(p: HumanRacerState): void {
-    const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode !== 'cycling';
     p.meteorPhase = 'shockwave';
     p.meteorShockwaveTimer = 1.25;
     p.meteorGroup.visible = false;
-    soundEngine.playMeteorImpact();
+    p.tsunamiGroup.visible = false;
 
     p.boostTimer = 0;
     p.crashFlickTimer = 0;
     p.speedMps = 0;
     p.meteorFlingTimer = 2.6;
-    p.meteorFlingBackSpeed = isF1 ? 58.0 : 16.5;
-    p.verticalVel = isF1 ? 9.8 : 8.8;
+    p.meteorFlingBackSpeed = isSpeedboat ? 62.0 : isHighSpeed ? 58.0 : 16.5;
+    p.verticalVel = isSpeedboat ? 10.6 : isHighSpeed ? 9.8 : 8.8;
     p.verticalY = Math.max(p.verticalY, 0.18);
     p.wobbleTimer = 0.85;
-    p.obstacleAlert = 'meteor_fling';
+    p.obstacleAlert = isSpeedboat ? 'tsunami_fling' : 'meteor_fling';
     p.obstacleAlertTimer = 2.6;
     p.shakeTimer = 0.65;
     p.shakeIntensity = 0.48;
-    this.effects.emitMeteorImpact(p.rig.root.position.x, p.rig.root.position.y, p.rig.root.position.z);
+
+    if (isSpeedboat) {
+      soundEngine.playTsunamiImpact();
+      this.effects.emitTsunamiImpact(p.rig.root.position.x, p.rig.root.position.y, p.rig.root.position.z);
+    } else {
+      soundEngine.playMeteorImpact();
+      this.effects.emitMeteorImpact(p.rig.root.position.x, p.rig.root.position.y, p.rig.root.position.z);
+    }
   }
 
   private updateHumanMeteor(p: HumanRacerState, dt: number): void {
     if (!this.track) return;
     const totalLen = this.track.totalLength;
-    const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode !== 'cycling';
 
     if (p.meteorPhase === 'incoming') {
       p.meteorTimer = Math.max(0, p.meteorTimer - dt);
-      const leadDist = isF1 ? 6.5 : 3.0;
+      const leadDist = isSpeedboat ? 7.5 : isHighSpeed ? 6.5 : 3.0;
       p.meteorImpactDist = Math.min(p.distanceMeters + leadDist, totalLen * 0.97);
       p.meteorImpactLat = THREE.MathUtils.damp(p.meteorImpactLat, p.lateralOffset, 3.2, dt);
 
@@ -1263,57 +1409,103 @@ export class RacingEngine {
       _meteorRight.crossVectors(_up, _meteorTan).normalize();
 
       const gx = _meteorPos.x + _meteorRight.x * p.meteorImpactLat;
-      const gy = _meteorPos.y;
+      const waveAtImp = isSpeedboat ? this.track.sampleWaveAt(gx, _meteorPos.z + _meteorRight.z * p.meteorImpactLat) : 0;
+      const gy = _meteorPos.y + waveAtImp;
       const gz = _meteorPos.z + _meteorRight.z * p.meteorImpactLat;
 
       const progress = 1 - p.meteorTimer / Math.max(p.meteorDuration, 0.01);
       const remain = 1 - progress;
 
-      p.meteorGroup.visible = true;
-      p.meteorGroup.position.set(
-        gx + _meteorTan.x * (remain * 26) + _meteorRight.x * (remain * 9),
-        gy + 1.2 + remain * 42,
-        gz + _meteorTan.z * (remain * 26) + _meteorRight.z * (remain * 9)
-      );
-      p.meteorGroup.rotation.set(0.45, Math.atan2(_meteorTan.x, _meteorTan.z), -0.22);
-      p.meteorGroup.children[0].rotation.x += dt * 5.2;
-      p.meteorGroup.children[0].rotation.y += dt * 3.8;
+      if (isSpeedboat) {
+        p.meteorGroup.visible = false;
+        p.meteorTargetMesh.visible = false;
 
-      p.meteorTargetMesh.visible = true;
-      p.meteorTargetMesh.position.set(gx, gy + 0.07, gz);
-      const pulse = 0.72 + Math.sin(this.elapsedSeconds * 16) * 0.16 + progress * 0.45;
-      p.meteorTargetMesh.scale.setScalar(pulse);
-      (p.meteorTargetMesh.material as THREE.MeshBasicMaterial).color.set(
-        progress > 0.72 ? '#ef4444' : '#f97316'
-      );
-      (p.meteorTargetMesh.material as THREE.MeshBasicMaterial).opacity = 0.55 + progress * 0.4;
+        // Towering 3D Tsunami wall rushing head-on toward the boat along the ocean channel
+        p.tsunamiGroup.visible = true;
+        p.tsunamiGroup.position.set(
+          gx + _meteorTan.x * (remain * 46),
+          gy - 0.1 + Math.sin(progress * Math.PI) * 0.55,
+          gz + _meteorTan.z * (remain * 46)
+        );
+        p.tsunamiGroup.rotation.set(0, Math.atan2(_meteorTan.x, _meteorTan.z), 0);
+        const waveScale = 0.65 + progress * 0.72;
+        p.tsunamiGroup.scale.set(1.0 + progress * 0.35, waveScale, waveScale);
 
-      p.meteorTrailAccum += dt;
-      if (p.meteorTrailAccum >= 0.045) {
-        p.meteorTrailAccum = 0;
-        this.effects.spawnPuff(
-          p.meteorGroup.position.x + (Math.random() - 0.5) * 0.6,
-          p.meteorGroup.position.y + 0.6,
-          p.meteorGroup.position.z + (Math.random() - 0.5) * 0.6,
-          (Math.random() - 0.5) * 1.4,
-          1.2 + Math.random() * 1.8,
-          (Math.random() - 0.5) * 1.4,
-          progress > 0.65 ? 0xff4500 : 0xfb923c,
-          0.7,
-          2.2,
-          0.55
+        p.tsunamiTargetMesh.visible = true;
+        p.tsunamiTargetMesh.position.set(gx, gy + 0.08, gz);
+        const pulse = 0.75 + Math.sin(this.elapsedSeconds * 16) * 0.18 + progress * 0.45;
+        p.tsunamiTargetMesh.scale.setScalar(pulse);
+        (p.tsunamiTargetMesh.material as THREE.MeshBasicMaterial).color.set(
+          progress > 0.72 ? '#22d3ee' : '#06b6d4'
         );
-        this.effects.spawnSpark(
-          p.meteorGroup.position.x,
-          p.meteorGroup.position.y,
-          p.meteorGroup.position.z,
-          (Math.random() - 0.5) * 4,
-          2 + Math.random() * 3,
-          (Math.random() - 0.5) * 4,
-          0xfef08a,
-          0.36,
-          1.35
+        (p.tsunamiTargetMesh.material as THREE.MeshBasicMaterial).opacity = 0.55 + progress * 0.4;
+
+        p.meteorTrailAccum += dt;
+        if (p.meteorTrailAccum >= 0.045) {
+          p.meteorTrailAccum = 0;
+          this.effects.spawnPuff(
+            p.tsunamiGroup.position.x + (Math.random() - 0.5) * 4.8,
+            p.tsunamiGroup.position.y + 1.2 + Math.random() * 2.5,
+            p.tsunamiGroup.position.z + (Math.random() - 0.5) * 2.2,
+            (Math.random() - 0.5) * 2.4,
+            2.2 + Math.random() * 2.6,
+            (Math.random() - 0.5) * 2.4,
+            Math.random() > 0.4 ? 0xf0f9ff : 0x38bdf8,
+            0.85,
+            2.6,
+            0.6
+          );
+        }
+      } else {
+        p.tsunamiGroup.visible = false;
+        p.tsunamiTargetMesh.visible = false;
+
+        p.meteorGroup.visible = true;
+        p.meteorGroup.position.set(
+          gx + _meteorTan.x * (remain * 26) + _meteorRight.x * (remain * 9),
+          gy + 1.2 + remain * 42,
+          gz + _meteorTan.z * (remain * 26) + _meteorRight.z * (remain * 9)
         );
+        p.meteorGroup.rotation.set(0.45, Math.atan2(_meteorTan.x, _meteorTan.z), -0.22);
+        p.meteorGroup.children[0].rotation.x += dt * 5.2;
+        p.meteorGroup.children[0].rotation.y += dt * 3.8;
+
+        p.meteorTargetMesh.visible = true;
+        p.meteorTargetMesh.position.set(gx, gy + 0.07, gz);
+        const pulse = 0.72 + Math.sin(this.elapsedSeconds * 16) * 0.16 + progress * 0.45;
+        p.meteorTargetMesh.scale.setScalar(pulse);
+        (p.meteorTargetMesh.material as THREE.MeshBasicMaterial).color.set(
+          progress > 0.72 ? '#ef4444' : '#f97316'
+        );
+        (p.meteorTargetMesh.material as THREE.MeshBasicMaterial).opacity = 0.55 + progress * 0.4;
+
+        p.meteorTrailAccum += dt;
+        if (p.meteorTrailAccum >= 0.045) {
+          p.meteorTrailAccum = 0;
+          this.effects.spawnPuff(
+            p.meteorGroup.position.x + (Math.random() - 0.5) * 0.6,
+            p.meteorGroup.position.y + 0.6,
+            p.meteorGroup.position.z + (Math.random() - 0.5) * 0.6,
+            (Math.random() - 0.5) * 1.4,
+            1.2 + Math.random() * 1.8,
+            (Math.random() - 0.5) * 1.4,
+            progress > 0.65 ? 0xff4500 : 0xfb923c,
+            0.7,
+            2.2,
+            0.55
+          );
+          this.effects.spawnSpark(
+            p.meteorGroup.position.x,
+            p.meteorGroup.position.y,
+            p.meteorGroup.position.z,
+            (Math.random() - 0.5) * 4,
+            2 + Math.random() * 3,
+            (Math.random() - 0.5) * 4,
+            0xfef08a,
+            0.36,
+            1.35
+          );
+        }
       }
 
       if (p.meteorTimer <= 0) {
@@ -1324,23 +1516,28 @@ export class RacingEngine {
       const tImp = THREE.MathUtils.clamp(p.meteorImpactDist / totalLen, 0, 1);
       this.track.sampleAtProgress(tImp, _meteorPos, _meteorTan);
       _meteorRight.crossVectors(_up, _meteorTan).normalize();
-      p.meteorTargetMesh.visible = p.meteorShockwaveTimer > 0;
-      p.meteorTargetMesh.position.set(
+      const targetRing = isSpeedboat ? p.tsunamiTargetMesh : p.meteorTargetMesh;
+      p.meteorTargetMesh.visible = !isSpeedboat && p.meteorShockwaveTimer > 0;
+      p.tsunamiTargetMesh.visible = isSpeedboat && p.meteorShockwaveTimer > 0;
+      targetRing.position.set(
         _meteorPos.x + _meteorRight.x * p.meteorImpactLat,
         _meteorPos.y + 0.08,
         _meteorPos.z + _meteorRight.z * p.meteorImpactLat
       );
       const expand = 1 + (1 - p.meteorShockwaveTimer / 1.25) * 4.5;
-      p.meteorTargetMesh.scale.setScalar(expand);
-      (p.meteorTargetMesh.material as THREE.MeshBasicMaterial).opacity =
+      targetRing.scale.setScalar(expand);
+      (targetRing.material as THREE.MeshBasicMaterial).opacity =
         (p.meteorShockwaveTimer / 1.25) * 0.9;
       if (p.meteorShockwaveTimer <= 0) {
         p.meteorPhase = 'none';
         p.meteorTargetMesh.visible = false;
+        p.tsunamiTargetMesh.visible = false;
       }
     } else {
       p.meteorGroup.visible = false;
       p.meteorTargetMesh.visible = false;
+      p.tsunamiGroup.visible = false;
+      p.tsunamiTargetMesh.visible = false;
     }
   }
 
@@ -1348,7 +1545,8 @@ export class RacingEngine {
     const p = this.players[slot - 1];
     p.boostTimer = 0;
     p.penaltyTimer = durationSec;
-    const maxPenaltySpeed = this.gameMode === 'f1' ? 36.0 : 8.5;
+    const maxPenaltySpeed =
+      this.gameMode === 'speedboat' ? 38.0 : this.gameMode === 'f1' ? 36.0 : 8.5;
     p.speedMps = Math.min(p.speedMps, maxPenaltySpeed);
   }
 
@@ -1361,11 +1559,26 @@ export class RacingEngine {
     _right.crossVectors(_up, _tan).normalize();
 
     const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+
+    const wx = _pos.x + _right.x * p.lateralOffset;
+    const wz = _pos.z + _right.z * p.lateralOffset;
+    let waveY = 0;
+    let wavePitch = 0;
+    let waveRoll = 0;
+    if (isSpeedboat) {
+      waveY = this.track.sampleWaveAt(wx, wz, _waveGrad) * Math.max(0.15, 1 - p.verticalY * 0.35);
+      const fwdSlope = _waveGrad.dx * _tan.x + _waveGrad.dz * _tan.z;
+      const latSlope = _waveGrad.dx * _right.x + _waveGrad.dz * _right.z;
+      const airBlend = p.verticalY > 0.05 ? 0.25 : 1.0;
+      wavePitch = THREE.MathUtils.clamp(-Math.atan(fwdSlope) * 0.85, -0.14, 0.14) * airBlend;
+      waveRoll = THREE.MathUtils.clamp(Math.atan(latSlope) * 0.6, -0.12, 0.12) * airBlend;
+    }
 
     p.rig.root.position.set(
-      _pos.x + _right.x * p.lateralOffset,
-      _pos.y + Math.max(0, p.verticalY) - p.landingDip,
-      _pos.z + _right.z * p.lateralOffset
+      wx,
+      _pos.y + waveY + Math.max(0, p.verticalY) - p.landingDip,
+      wz
     );
 
     const wobbleOffset =
@@ -1389,8 +1602,8 @@ export class RacingEngine {
       : isCrashFlicking
         ? Math.sin(flickProgress * Math.PI) * 0.42 * p.crashSpinDir
         : 0;
-    const slopePitch = -Math.asin(THREE.MathUtils.clamp(_tan.y, -0.5, 0.5)) + airPitch;
-    p.rig.root.rotation.set(slopePitch, headingYaw, crashRoll, 'YXZ');
+    const slopePitch = -Math.asin(THREE.MathUtils.clamp(_tan.y, -0.5, 0.5)) + airPitch + wavePitch;
+    p.rig.root.rotation.set(slopePitch, headingYaw, crashRoll + waveRoll, 'YXZ');
 
     if (p.headLight.visible) {
       p.headLight.position.set(
@@ -1466,6 +1679,8 @@ export class RacingEngine {
   ): void {
     if (!this.track) return;
     const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = isF1 || isSpeedboat;
     const totalLen = this.track.totalLength;
 
     if (p.boostTimer > 0) p.boostTimer = Math.max(0, p.boostTimer - dt);
@@ -1494,24 +1709,24 @@ export class RacingEngine {
         p.meteorFlingTimer = Math.max(0, p.meteorFlingTimer - dt);
         p.meteorFlingBackSpeed = THREE.MathUtils.damp(
           p.meteorFlingBackSpeed,
-          isF1 ? 20.0 : 7.5,
+          isHighSpeed ? 21.0 : 7.5,
           1.35,
           dt
         );
         p.speedMps = 0;
         p.distanceMeters = Math.max(
-          isF1 ? 5.5 : 4.0,
+          isHighSpeed ? 5.5 : 4.0,
           p.distanceMeters - p.meteorFlingBackSpeed * dt
         );
         const targetSteer = ((p.input.left ? 1 : 0) - (p.input.right ? 1 : 0)) * 0.35;
         p.steerAngle = THREE.MathUtils.damp(p.steerAngle, targetSteer, 7, dt);
         p.leanAngle = THREE.MathUtils.damp(p.leanAngle, 0, 8, dt);
       } else {
-        // Slipstream draft check behind rivals (AI in 1P, or the other human player in 2P!)
+        // Slipstream / wake draft check behind rivals
         let isDrafting = false;
-        const draftMin = isF1 ? 2.4 : 1.5;
-        const draftMax = isF1 ? 16.0 : 8.0;
-        const draftLat = isF1 ? 1.15 : 0.85;
+        const draftMin = isHighSpeed ? 2.4 : 1.5;
+        const draftMax = isHighSpeed ? 16.5 : 8.0;
+        const draftLat = isHighSpeed ? 1.2 : 0.85;
 
         if (this.playerMode === '2p' && otherHuman) {
           const ahead = otherHuman.distanceMeters - p.distanceMeters;
@@ -1538,46 +1753,57 @@ export class RacingEngine {
         }
         p.isDrafting = isDrafting;
 
-        const baseMaxSpeed = isF1
+        // 400 km/h (111.12 m/s) in Speedboat mode, 390 km/h (108.34 m/s) in F1 mode
+        const baseMaxSpeed = isSpeedboat
           ? isDrafting
-            ? 98.61
-            : 91.67
-          : isDrafting
-            ? 18.85
-            : 17.5;
+            ? 104.5
+            : 98.0
+          : isF1
+            ? isDrafting
+              ? 98.61
+              : 91.67
+            : isDrafting
+              ? 18.85
+              : 17.5;
         const maxSpeed = isBoosted
-          ? isF1
-            ? 108.34
-            : 28.0
+          ? isSpeedboat
+            ? 111.12
+            : isF1
+              ? 108.34
+              : 28.0
           : isPenalized
-            ? isF1
-              ? 36.0
-              : 8.0
+            ? isSpeedboat
+              ? 38.0
+              : isF1
+                ? 36.0
+                : 8.0
             : baseMaxSpeed;
 
         let accel = 0;
         if (isBoosted) {
-          accel = isF1 ? 64.0 : 18.5;
+          accel = isSpeedboat ? 68.0 : isF1 ? 64.0 : 18.5;
         } else if (p.input.accelerate) {
-          accel = isF1
+          accel = isHighSpeed
             ? isPenalized
               ? 18.0
               : isDrafting
-                ? 44.0
-                : 38.0
+                ? 46.0
+                : isSpeedboat
+                  ? 41.0
+                  : 38.0
             : isPenalized
               ? 4.5
               : isDrafting
                 ? 12.2
                 : 10.5;
         } else {
-          accel = isF1 ? -7.5 - p.speedMps * 0.1 : -2.2 - p.speedMps * 0.08;
+          accel = isHighSpeed ? -7.5 - p.speedMps * 0.1 : -2.2 - p.speedMps * 0.08;
         }
 
         if (p.input.brake) {
-          accel -= isF1 ? 65.0 : 16.0;
+          accel -= isHighSpeed ? 65.0 : 16.0;
         }
-        accel -= slopeSin * (isF1 ? 12.5 : 8.5);
+        accel -= slopeSin * (isHighSpeed ? 12.5 : 8.5);
 
         p.speedMps = THREE.MathUtils.clamp(p.speedMps + accel * dt, 0, maxSpeed);
         if (isPenalized && p.speedMps > maxSpeed) {
@@ -1587,16 +1813,16 @@ export class RacingEngine {
         const rawAccel = dt > 0 ? (p.speedMps - p.prevSpeedMps) / dt : 0;
         p.prevSpeedMps = p.speedMps;
         const pitchTarget = THREE.MathUtils.clamp(
-          rawAccel * (isF1 ? 0.0022 : 0.0055),
+          rawAccel * (isHighSpeed ? 0.0022 : 0.0055),
           -0.06,
           0.06
         );
         p.accelPitch = THREE.MathUtils.damp(p.accelPitch, pitchTarget, 10, dt);
 
-        // Edge-triggered Jump
+        // Edge-triggered Jump / Wave Hop
         const jumpJustPressed = p.input.jump && !p.prevJumpInput;
         if (jumpJustPressed && p.verticalY <= 0.05 && p.jumpCooldown <= 0) {
-          p.verticalVel = isF1 ? 7.6 : 6.9;
+          p.verticalVel = isHighSpeed ? 7.6 : 6.9;
           p.verticalY = Math.max(p.verticalY, 0.06);
           p.jumpCooldown = 0.22;
           this.effects.spawnRing(
@@ -1608,7 +1834,7 @@ export class RacingEngine {
             0,
             0.6,
             0,
-            isF1 ? 0x38bdf8 : 0xfbbf24,
+            isHighSpeed ? 0x38bdf8 : 0xfbbf24,
             0.45,
             1.75,
             0.34
@@ -1617,38 +1843,53 @@ export class RacingEngine {
         }
         p.prevJumpInput = p.input.jump;
 
-        // Steering & Leaning
+        // Steering & Leaning / Hull Banking
         const airControl = p.verticalY > 0.05 ? 0.35 : 1.0;
         const steerInput = (p.input.left ? 1 : 0) - (p.input.right ? 1 : 0);
-        const targetSteer = steerInput * (isF1 ? 0.56 : 0.65) * airControl;
-        p.steerAngle = THREE.MathUtils.damp(p.steerAngle, targetSteer, isF1 ? 11 : 9, dt);
+        const targetSteer = steerInput * (isHighSpeed ? 0.56 : 0.65) * airControl;
+        p.steerAngle = THREE.MathUtils.damp(p.steerAngle, targetSteer, isHighSpeed ? 11 : 9, dt);
 
-        const speedFactor = THREE.MathUtils.clamp(p.speedMps / (isF1 ? 52 : 10), 0.15, 1.15);
+        const speedFactor = THREE.MathUtils.clamp(p.speedMps / (isHighSpeed ? 52 : 10), 0.15, 1.15);
         const targetLean = -p.steerAngle * 0.55 * speedFactor;
         p.leanAngle = THREE.MathUtils.damp(p.leanAngle, targetLean, 9, dt);
 
         p.distanceMeters += p.speedMps * dt;
-        const latFactor = isF1 ? 0.19 : 0.42;
-        const targetLatVel = p.steerAngle * Math.max(p.speedMps, isF1 ? 7.0 : 2.5) * latFactor;
-        p.lateralVel = THREE.MathUtils.damp(p.lateralVel, targetLatVel, isF1 ? 9 : 11, dt);
+        const latFactor = isHighSpeed ? 0.19 : 0.42;
+        const targetLatVel = p.steerAngle * Math.max(p.speedMps, isHighSpeed ? 7.0 : 2.5) * latFactor;
+        p.lateralVel = THREE.MathUtils.damp(p.lateralVel, targetLatVel, isHighSpeed ? 9 : 11, dt);
         p.lateralOffset += p.lateralVel * dt;
 
-        // Colorful arcade turbo boost spark trail
+        // Arcade turbo sparks & Speedboat ocean rooster-tail wake spray
         p.fxTrailAccum += dt;
         if (p.fxTrailAccum >= 0.045 && p.verticalY <= 0.15) {
           p.fxTrailAccum = 0;
+          const rx = p.rig.root.position.x;
+          const ry = p.rig.root.position.y;
+          const rz = p.rig.root.position.z;
+          if (isSpeedboat && p.speedMps > 16) {
+            const crestBoost = this.track.sampleWaveAt(rx, rz) > 0.24 ? 1.45 : 1.0;
+            this.effects.spawnPuff(
+              rx - _tan.x * 1.9 + (Math.random() - 0.5) * 0.7,
+              ry + 0.18,
+              rz - _tan.z * 1.9 + (Math.random() - 0.5) * 0.7,
+              -_tan.x * 5 + (Math.random() - 0.5) * 2.1 * crestBoost,
+              (0.9 + Math.random() * 1.4) * crestBoost,
+              -_tan.z * 5 + (Math.random() - 0.5) * 2.1 * crestBoost,
+              isBoosted ? 0x22d3ee : 0xf0f9ff,
+              0.38,
+              1.35 * crestBoost,
+              0.42
+            );
+          }
           if (isBoosted) {
-            const rx = p.rig.root.position.x;
-            const ry = p.rig.root.position.y;
-            const rz = p.rig.root.position.z;
             this.effects.spawnSpark(
-              rx - _tan.x * (isF1 ? 1.7 : 0.75),
-              ry + (isF1 ? 0.36 : 0.55),
-              rz - _tan.z * (isF1 ? 1.7 : 0.75),
+              rx - _tan.x * (isHighSpeed ? 1.8 : 0.75),
+              ry + (isHighSpeed ? 0.36 : 0.55),
+              rz - _tan.z * (isHighSpeed ? 1.8 : 0.75),
               -_tan.x * 7 + (Math.random() - 0.5) * 1.6,
               0.5 + Math.random() * 1.2,
               -_tan.z * 7 + (Math.random() - 0.5) * 1.6,
-              0x38bdf8,
+              isSpeedboat ? 0x22d3ee : 0x38bdf8,
               0.24,
               0.85
             );
@@ -1684,9 +1925,9 @@ export class RacingEngine {
         if (p.landingDip < 0.001) p.landingDip = 0;
       }
 
-      // Wheel-to-wheel separation against AI opponents (1P only)
-      const oppSepDist = isF1 ? 3.8 : 1.35;
-      const oppSepLat = isF1 ? 1.65 : 0.72;
+      // Wheel-to-wheel / Hull-to-hull separation against AI opponents (1P only)
+      const oppSepDist = isHighSpeed ? 3.9 : 1.35;
+      const oppSepLat = isHighSpeed ? 1.7 : 0.72;
       if (this.playerMode === '1p') {
         for (let i = 0; i < this.opponents.length; i++) {
           const opp = this.opponents[i];
@@ -1707,9 +1948,9 @@ export class RacingEngine {
               p.crashCooldown <= 0 &&
               dDist < 0 &&
               Math.abs(dLat) < oppSepLat * 0.58 &&
-              p.speedMps - opp.speedMps > (isF1 ? 16 : 5.0)
+              p.speedMps - opp.speedMps > (isHighSpeed ? 16 : 5.0)
             ) {
-              p.speedMps = Math.max(opp.speedMps * 0.82, isF1 ? 16.0 : 4.2);
+              p.speedMps = Math.max(opp.speedMps * 0.82, isHighSpeed ? 16.0 : 4.2);
               opp.wobbleTimer = Math.max(opp.wobbleTimer, 0.5);
               this.triggerCrashFlick(p, pushSign, 0.92);
             } else {
@@ -1719,13 +1960,13 @@ export class RacingEngine {
         }
       }
 
-      // Track boundary collision
-      const maxLat = this.track.roadHalfWidth - (isF1 ? 0.92 : 0.35);
+      // Track / Buoy Lane boundary collision
+      const maxLat = this.track.roadHalfWidth - (isHighSpeed ? 0.96 : 0.35);
       if (Math.abs(p.lateralOffset) > maxLat) {
         p.lateralOffset = THREE.MathUtils.clamp(p.lateralOffset, -maxLat, maxLat);
         p.speedMps *= 0.96;
         p.steerAngle *= 0.5;
-        if (p.speedMps > (isF1 ? 26 : 9) && Math.random() < 0.35) {
+        if (p.speedMps > (isHighSpeed ? 26 : 9) && Math.random() < 0.35) {
           this.effects.spawnSpark(
             p.rig.root.position.x,
             p.rig.root.position.y + 0.18,
@@ -1733,16 +1974,16 @@ export class RacingEngine {
             (Math.random() - 0.5) * 4,
             1.5 + Math.random() * 2.5,
             (Math.random() - 0.5) * 4,
-            0xfbbf24,
+            isSpeedboat ? 0x38bdf8 : 0xfbbf24,
             0.25,
             0.85
           );
         }
       }
 
-      // Track Obstacle Collision & Ramp Interaction (per-player tracking so P1 & P2 stay fair!)
-      const vehicleHalfW = isF1 ? 0.78 : 0.28;
-      const vehicleHalfL = isF1 ? 1.7 : 0.72;
+      // Track Obstacle Collision & Ramp Interaction
+      const vehicleHalfW = isHighSpeed ? 0.82 : 0.28;
+      const vehicleHalfL = isHighSpeed ? 1.8 : 0.72;
       for (let i = 0; i < this.track.obstacles.length; i++) {
         const obs = this.track.obstacles[i];
         const dDist = p.distanceMeters - obs.distanceMeters;
@@ -1759,7 +2000,7 @@ export class RacingEngine {
               p.hitObsIds.add(obs.id);
               p.passedObsIds.add(obs.id);
               p.obstaclesCleared += 1;
-              p.verticalVel = isF1
+              p.verticalVel = isHighSpeed
                 ? Math.max(5.5, Math.min(p.speedMps * 0.11, 8.2))
                 : Math.max(4.8, Math.min(p.speedMps * 0.34, 7.6));
               p.verticalY = Math.max(p.verticalY, 0.08);
@@ -1779,7 +2020,7 @@ export class RacingEngine {
                 p.hitObsIds.add(obs.id);
                 p.obstaclesHit += 1;
               }
-              p.speedMps = Math.max(p.speedMps * (1 - 2.1 * dt), isF1 ? 12.0 : 2.5);
+              p.speedMps = Math.max(p.speedMps * (1 - 2.1 * dt), isHighSpeed ? 14.0 : 2.5);
               p.wobbleTimer = Math.max(p.wobbleTimer, 0.25);
               p.obstacleAlert = 'puddle';
               p.obstacleAlertTimer = 1.0;
@@ -1799,7 +2040,7 @@ export class RacingEngine {
               p.hitObsIds.add(obs.id);
               p.passedObsIds.add(obs.id);
               p.obstaclesHit += 1;
-              p.speedMps = Math.max(p.speedMps * (isF1 ? 0.56 : 0.52), isF1 ? 16.0 : 4.2);
+              p.speedMps = Math.max(p.speedMps * (isHighSpeed ? 0.56 : 0.52), isHighSpeed ? 18.0 : 4.2);
               obs.mesh.rotation.x = 0.78;
               obs.mesh.rotation.z = p.lateralOffset >= obs.lateralOffset ? -0.45 : 0.45;
               this.triggerCrashFlick(p, p.lateralOffset >= obs.lateralOffset ? 1 : -1, 1.0);
@@ -1829,9 +2070,9 @@ export class RacingEngine {
     if (this.playerMode !== '2p' || this.finishTriggered) return;
     const p1 = this.players[0];
     const p2 = this.players[1];
-    const isF1 = this.gameMode === 'f1';
-    const sepDist = isF1 ? 3.8 : 1.35;
-    const sepLat = isF1 ? 1.65 : 0.72;
+    const isHighSpeed = this.gameMode !== 'cycling';
+    const sepDist = isHighSpeed ? 3.9 : 1.35;
+    const sepLat = isHighSpeed ? 1.7 : 0.72;
 
     const dDist = p1.distanceMeters - p2.distanceMeters;
     const dLat = p1.lateralOffset - p2.lateralOffset;
@@ -1909,6 +2150,7 @@ export class RacingEngine {
       isBoosted: audioRacer.boostTimer > 0,
       isAirborne: audioRacer.verticalY > 0.15,
       isF1: this.gameMode === 'f1',
+      isSpeedboat: this.gameMode === 'speedboat',
       isPaused: false,
     });
   }
@@ -1926,6 +2168,8 @@ export class RacingEngine {
       p.meteorFlingTimer = 0;
       p.meteorGroup.visible = false;
       p.meteorTargetMesh.visible = false;
+      p.tsunamiGroup.visible = false;
+      p.tsunamiTargetMesh.visible = false;
     });
 
     if (completed) {
@@ -1972,10 +2216,11 @@ export class RacingEngine {
 
   private updateOpponents(dt: number): void {
     if (!this.track) return;
-    const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode === 'f1' || isSpeedboat;
     const totalLen = this.track.totalLength;
     const finishDist = totalLen * 0.992;
-    const maxLat = this.track.roadHalfWidth - (isF1 ? 1.05 : 0.65);
+    const maxLat = this.track.roadHalfWidth - (isHighSpeed ? 1.05 : 0.65);
     const p1 = this.players[0];
 
     for (let i = 0; i < this.opponents.length; i++) {
@@ -2001,8 +2246,8 @@ export class RacingEngine {
         const slopeSin = _oppTan.y;
 
         let desiredLat = opp.preferredLane;
-        const lookAheadDist = isF1 ? 46 : 22;
-        const avoidMargin = isF1 ? 1.55 : 0.9;
+        const lookAheadDist = isHighSpeed ? 46 : 22;
+        const avoidMargin = isHighSpeed ? 1.55 : 0.9;
         for (let k = 0; k < this.track.obstacles.length; k++) {
           const obs = this.track.obstacles[k];
           const ahead = obs.distanceMeters - opp.distanceMeters;
@@ -2013,8 +2258,8 @@ export class RacingEngine {
                 break;
               }
             } else if (Math.abs(obs.lateralOffset - desiredLat) < obs.halfWidth + avoidMargin) {
-              const escapeLeft = obs.lateralOffset + obs.halfWidth + (isF1 ? 2.0 : 1.35);
-              const escapeRight = obs.lateralOffset - obs.halfWidth - (isF1 ? 2.0 : 1.35);
+              const escapeLeft = obs.lateralOffset + obs.halfWidth + (isHighSpeed ? 2.0 : 1.35);
+              const escapeRight = obs.lateralOffset - obs.halfWidth - (isHighSpeed ? 2.0 : 1.35);
               if (
                 Math.abs(escapeRight) <= maxLat &&
                 (obs.lateralOffset >= 0 || Math.abs(escapeLeft) > maxLat)
@@ -2028,8 +2273,8 @@ export class RacingEngine {
           }
         }
 
-        const sepLon = isF1 ? 5.6 : 2.6;
-        const sepLat = isF1 ? 1.85 : 1.0;
+        const sepLon = isHighSpeed ? 5.6 : 2.6;
+        const sepLat = isHighSpeed ? 1.85 : 1.0;
         for (let j = 0; j < this.opponents.length; j++) {
           if (i === j) continue;
           const other = this.opponents[j];
@@ -2051,11 +2296,11 @@ export class RacingEngine {
         const desiredSteer = THREE.MathUtils.clamp(latErr * 0.45, -0.5, 0.5) * airControl;
         opp.steerAngle = THREE.MathUtils.damp(opp.steerAngle, desiredSteer, 7.5, dt);
 
-        const speedFactor = THREE.MathUtils.clamp(opp.speedMps / (isF1 ? 35 : 10), 0.15, 1.15);
+        const speedFactor = THREE.MathUtils.clamp(opp.speedMps / (isHighSpeed ? 35 : 10), 0.15, 1.15);
         opp.leanAngle = THREE.MathUtils.damp(opp.leanAngle, -opp.steerAngle * 0.52 * speedFactor, 8, dt);
 
         const gapToPlayer = opp.distanceMeters - p1.distanceMeters;
-        const tensionAdjust = isF1
+        const tensionAdjust = isHighSpeed
           ? gapToPlayer < -220
             ? 5.5
             : gapToPlayer > 190
@@ -2069,21 +2314,21 @@ export class RacingEngine {
         const isSurging = opp.surgeTimer > 0;
         const targetSpeed =
           opp.baseCruiseMps +
-          (isSurging ? (isF1 ? 6.8 : 1.75) : 0) +
+          (isSurging ? (isHighSpeed ? 7.2 : 1.75) : 0) +
           tensionAdjust -
-          slopeSin * (isF1 ? 8.0 : 3.8);
+          slopeSin * (isHighSpeed ? 8.0 : 3.8);
 
-        const accel = opp.speedMps < targetSpeed ? (isF1 ? 34.0 : 9.4) : isF1 ? -22.0 : -5.5;
+        const accel = opp.speedMps < targetSpeed ? (isHighSpeed ? 36.0 : 9.4) : isHighSpeed ? -22.0 : -5.5;
         opp.speedMps = THREE.MathUtils.clamp(
           opp.speedMps + accel * dt,
-          isF1 ? 22.0 : 5.5,
-          isF1 ? 99.5 : 22.2
+          isHighSpeed ? 22.0 : 5.5,
+          isSpeedboat ? 105.0 : isHighSpeed ? 99.5 : 22.2
         );
 
         opp.distanceMeters += opp.speedMps * dt;
         opp.lateralOffset = THREE.MathUtils.clamp(
           opp.lateralOffset +
-            opp.steerAngle * Math.max(opp.speedMps, isF1 ? 7.0 : 2.5) * (isF1 ? 0.19 : 0.42) * dt,
+            opp.steerAngle * Math.max(opp.speedMps, isHighSpeed ? 7.0 : 2.5) * (isHighSpeed ? 0.19 : 0.42) * dt,
           -maxLat,
           maxLat
         );
@@ -2104,8 +2349,8 @@ export class RacingEngine {
           if (opp.landingDip < 0.001) opp.landingDip = 0;
         }
 
-        const oppHalfL = isF1 ? 1.6 : 0.68;
-        const oppHalfW = isF1 ? 0.72 : 0.25;
+        const oppHalfL = isHighSpeed ? 1.65 : 0.68;
+        const oppHalfW = isHighSpeed ? 0.76 : 0.25;
         for (let k = 0; k < this.track.obstacles.length; k++) {
           const obs = this.track.obstacles[k];
           const dDist = opp.distanceMeters - obs.distanceMeters;
@@ -2113,19 +2358,19 @@ export class RacingEngine {
           if (Math.abs(dDist) < obs.halfLength + oppHalfL && dLat < obs.halfWidth + oppHalfW) {
             if (obs.type === 'ramp') {
               if (opp.verticalY < 0.3 && opp.speedMps > 5) {
-                opp.verticalVel = isF1
+                opp.verticalVel = isHighSpeed
                   ? Math.max(5.2, Math.min(opp.speedMps * 0.1, 7.8))
                   : Math.max(4.6, Math.min(opp.speedMps * 0.32, 7.2));
                 opp.verticalY = Math.max(opp.verticalY, 0.08);
               }
             } else if (obs.type === 'puddle') {
               if (opp.verticalY < obs.clearanceHeight) {
-                opp.speedMps = Math.max(opp.speedMps * (1 - 1.35 * dt), isF1 ? 18.0 : 5.0);
+                opp.speedMps = Math.max(opp.speedMps * (1 - 1.35 * dt), isHighSpeed ? 18.0 : 5.0);
               }
             } else if (!obs.hit && opp.verticalY < obs.clearanceHeight) {
               obs.hit = true;
               obs.passed = true;
-              opp.speedMps = Math.max(opp.speedMps * 0.58, isF1 ? 16.0 : 4.5);
+              opp.speedMps = Math.max(opp.speedMps * 0.58, isHighSpeed ? 16.0 : 4.5);
               opp.wobbleTimer = 0.48;
               obs.mesh.rotation.x = 0.62;
               obs.mesh.rotation.z = opp.lateralOffset >= obs.lateralOffset ? -0.32 : 0.32;
@@ -2160,10 +2405,24 @@ export class RacingEngine {
       this.track.sampleAtProgress(t, _oppPos, _oppTan);
       _oppRight.crossVectors(_up, _oppTan).normalize();
 
+      const oppX = _oppPos.x + _oppRight.x * opp.lateralOffset;
+      const oppZ = _oppPos.z + _oppRight.z * opp.lateralOffset;
+      let oppWaveY = 0;
+      let oppWavePitch = 0;
+      let oppWaveRoll = 0;
+      if (this.gameMode === 'speedboat') {
+        oppWaveY =
+          this.track.sampleWaveAt(oppX, oppZ, _waveGrad) * Math.max(0.15, 1 - opp.verticalY * 0.35);
+        const fwdSlope = _waveGrad.dx * _oppTan.x + _waveGrad.dz * _oppTan.z;
+        const latSlope = _waveGrad.dx * _oppRight.x + _waveGrad.dz * _oppRight.z;
+        oppWavePitch = THREE.MathUtils.clamp(-Math.atan(fwdSlope) * 0.8, -0.14, 0.14);
+        oppWaveRoll = THREE.MathUtils.clamp(Math.atan(latSlope) * 0.55, -0.12, 0.12);
+      }
+
       opp.rig.root.position.set(
-        _oppPos.x + _oppRight.x * opp.lateralOffset,
-        _oppPos.y + Math.max(0, opp.verticalY) - opp.landingDip,
-        _oppPos.z + _oppRight.z * opp.lateralOffset
+        oppX,
+        _oppPos.y + oppWaveY + Math.max(0, opp.verticalY) - opp.landingDip,
+        oppZ
       );
 
       const wobbleOffset =
@@ -2171,8 +2430,9 @@ export class RacingEngine {
       const headingYaw = Math.atan2(_oppTan.x, _oppTan.z) + opp.steerAngle * 0.25 + wobbleOffset;
       const airPitch =
         opp.verticalY > 0.02 ? -THREE.MathUtils.clamp(opp.verticalVel * 0.055, -0.25, 0.28) : 0;
-      const slopePitch = -Math.asin(THREE.MathUtils.clamp(_oppTan.y, -0.5, 0.5)) + airPitch;
-      opp.rig.root.rotation.set(slopePitch, headingYaw, 0, 'YXZ');
+      const slopePitch =
+        -Math.asin(THREE.MathUtils.clamp(_oppTan.y, -0.5, 0.5)) + airPitch + oppWavePitch;
+      opp.rig.root.rotation.set(slopePitch, headingYaw, oppWaveRoll, 'YXZ');
 
       const distToCam = opp.rig.root.position.distanceTo(this.players[0].camera.position);
       const tagMat = opp.tagSprite.material as THREE.SpriteMaterial;
@@ -2318,11 +2578,11 @@ export class RacingEngine {
 
   private updateWindStreaksForPlayer(p: HumanRacerState, dt: number): void {
     const mat = p.windStreaks.material as THREE.MeshBasicMaterial;
-    const isF1 = this.gameMode === 'f1';
+    const isHighSpeed = this.gameMode !== 'cycling';
     const isRacing = this.mode === 'racing';
     const isBoost = p.boostTimer > 0;
     const speedRatio = isRacing
-      ? THREE.MathUtils.clamp((p.speedMps - (isF1 ? 22 : 8)) / (isF1 ? 58 : 18), 0, 1.2)
+      ? THREE.MathUtils.clamp((p.speedMps - (isHighSpeed ? 22 : 8)) / (isHighSpeed ? 58 : 18), 0, 1.2)
       : 0;
 
     const targetOpacity = isBoost ? 0.58 : speedRatio * 0.24;
@@ -2373,17 +2633,18 @@ export class RacingEngine {
     const cam = p.camera;
     const bikePos = p.rig.root.position;
     const bikeYaw = p.rig.root.rotation.y;
-    const isF1 = this.gameMode === 'f1';
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode === 'f1' || isSpeedboat;
 
     if (this.mode === 'showcase') {
-      const radius = isF1 ? 4.35 : 3.15;
+      const radius = isSpeedboat ? 4.8 : isHighSpeed ? 4.35 : 3.15;
       _camDesired.set(
         bikePos.x + Math.sin(this.showcaseOrbitAngle) * radius,
-        bikePos.y + (isF1 ? 1.55 : 1.45),
+        bikePos.y + (isSpeedboat ? 1.75 : isHighSpeed ? 1.55 : 1.45),
         bikePos.z + Math.cos(this.showcaseOrbitAngle) * radius
       );
       cam.position.lerp(_camDesired, 1 - Math.exp(-6 * dt));
-      _lookTarget.set(bikePos.x, bikePos.y + (isF1 ? 0.55 : 0.85), bikePos.z + 0.1);
+      _lookTarget.set(bikePos.x, bikePos.y + (isHighSpeed ? 0.58 : 0.85), bikePos.z + 0.1);
       cam.lookAt(_lookTarget);
       cam.fov = THREE.MathUtils.damp(cam.fov, 52, 6, dt);
       cam.updateProjectionMatrix();
@@ -2391,14 +2652,14 @@ export class RacingEngine {
     }
 
     if (this.mode === 'finished') {
-      const radius = isF1 ? 4.9 : 3.8;
+      const radius = isSpeedboat ? 5.2 : isHighSpeed ? 4.9 : 3.8;
       _camDesired.set(
         bikePos.x + Math.sin(this.showcaseOrbitAngle) * radius,
-        bikePos.y + (isF1 ? 1.85 : 1.75),
+        bikePos.y + (isHighSpeed ? 1.95 : 1.75),
         bikePos.z + Math.cos(this.showcaseOrbitAngle) * radius
       );
       cam.position.lerp(_camDesired, 1 - Math.exp(-5 * dt));
-      _lookTarget.set(bikePos.x, bikePos.y + (isF1 ? 0.6 : 0.9), bikePos.z);
+      _lookTarget.set(bikePos.x, bikePos.y + (isHighSpeed ? 0.65 : 0.9), bikePos.z);
       cam.lookAt(_lookTarget);
       cam.fov = THREE.MathUtils.damp(cam.fov, 56, 5, dt);
       cam.updateProjectionMatrix();
@@ -2409,11 +2670,29 @@ export class RacingEngine {
     const isFlingingBack = p.meteorFlingTimer > 0;
     const isCrashFlicking = !isFlingingBack && p.crashFlickTimer > 0;
     const chaseDist =
-      (isF1 ? (isBoosted ? 5.6 : 5.15) : isBoosted ? 3.95 : 3.55) +
-      (isFlingingBack ? 1.65 : isCrashFlicking ? 1.15 : 0);
+      (isSpeedboat
+        ? isBoosted
+          ? 6.1
+          : 5.55
+        : isHighSpeed
+          ? isBoosted
+            ? 5.6
+            : 5.15
+          : isBoosted
+            ? 3.95
+            : 3.55) + (isFlingingBack ? 1.65 : isCrashFlicking ? 1.15 : 0);
     const chaseHeight =
-      (isF1 ? (isBoosted ? 1.95 : 2.08) : isBoosted ? 1.68 : 1.82) +
-      (isFlingingBack ? 0.45 : isCrashFlicking ? 0.35 : 0);
+      (isSpeedboat
+        ? isBoosted
+          ? 2.2
+          : 2.35
+        : isHighSpeed
+          ? isBoosted
+            ? 1.95
+            : 2.08
+          : isBoosted
+            ? 1.68
+            : 1.82) + (isFlingingBack ? 0.45 : isCrashFlicking ? 0.35 : 0);
 
     const sinY = Math.sin(bikeYaw);
     const cosY = Math.cos(bikeYaw);
@@ -2436,18 +2715,22 @@ export class RacingEngine {
       cam.position.y += (Math.random() - 0.5) * amp;
     }
 
-    const lookAhead = isF1 ? 6.4 : 3.9;
-    const apexShift = p.steerAngle * (isF1 ? 1.35 : 0.75);
+    const lookAhead = isHighSpeed ? 6.6 : 3.9;
+    const apexShift = p.steerAngle * (isHighSpeed ? 1.35 : 0.75);
     _lookTarget.set(
       bikePos.x + sinY * lookAhead + cosY * apexShift,
-      bikePos.y + (isF1 ? 0.72 : 1.05),
+      bikePos.y + (isHighSpeed ? 0.76 : 1.05),
       bikePos.z + cosY * lookAhead - sinY * apexShift
     );
     cam.lookAt(_lookTarget);
-    cam.rotateZ(p.leanAngle * (isF1 ? 0.08 : 0.14));
+    cam.rotateZ(p.leanAngle * (isHighSpeed ? 0.08 : 0.14));
 
-    const speedRatio = THREE.MathUtils.clamp(p.speedMps / (isF1 ? 108.34 : 26), 0, 1);
-    const targetFov = 60 + speedRatio * (isF1 ? 18 : 14) + (isBoosted ? 9 : 0);
+    const speedRatio = THREE.MathUtils.clamp(
+      p.speedMps / (isSpeedboat ? 111.12 : isHighSpeed ? 108.34 : 26),
+      0,
+      1
+    );
+    const targetFov = 60 + speedRatio * (isHighSpeed ? 19 : 14) + (isBoosted ? 9 : 0);
     cam.fov = THREE.MathUtils.damp(cam.fov, targetFov, 7, dt);
     cam.updateProjectionMatrix();
   }
@@ -2648,6 +2931,7 @@ export class RacingEngine {
         isBraking: false,
         isBoosted: false,
         isF1: this.gameMode === 'f1',
+        isSpeedboat: this.gameMode === 'speedboat',
         isPaused: true,
       });
     }
@@ -2711,6 +2995,15 @@ export class RacingEngine {
       });
       p.meteorTargetMesh.geometry.dispose();
       (p.meteorTargetMesh.material as THREE.Material).dispose();
+      p.tsunamiGroup.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const m = child as THREE.Mesh;
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+      });
+      p.tsunamiTargetMesh.geometry.dispose();
+      (p.tsunamiTargetMesh.material as THREE.Material).dispose();
     });
 
     for (const opp of this.opponents) {

@@ -9,6 +9,7 @@ interface HowToPlayModalProps {
 
 export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ gameMode, onClose }) => {
   const isF1 = gameMode === 'f1';
+  const isSpeedboat = gameMode === 'speedboat';
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/78 p-4 sm:p-6">
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-900 shadow-2xl">
@@ -135,12 +136,18 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ gameMode, onClos
                 <Zap className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
                 <div>
                   <div className="text-xs font-bold text-emerald-300">
-                    {isF1 ? 'Correct Answer: 5s ERS + DRS Boost' : 'Correct Answer: 5s Turbo Boost'}
+                    {isSpeedboat
+                      ? 'Correct Answer: 5s Hydro Boost (400 km/h)'
+                      : isF1
+                        ? 'Correct Answer: 5s ERS + DRS Boost'
+                        : 'Correct Answer: 5s Turbo Boost'}
                   </div>
                   <div className="mt-0.5 text-xs text-slate-300">
-                    {isF1
-                      ? 'Triggers a 5-second aerodynamic ERS + DRS surge (up to 390 km/h) so you can rocket past rival F1 cars!'
-                      : 'Triggers a 5-second aerodynamic speed surge (~100 km/h) so you can overtake rivals and climb hills effortlessly!'}
+                    {isSpeedboat
+                      ? 'Triggers a 5-second twin-outboard Hydro Boost up to 400 km/h across the ocean and parts incoming Tsunami waves!'
+                      : isF1
+                        ? 'Triggers a 5-second aerodynamic ERS + DRS surge (up to 390 km/h) so you can rocket past rival F1 cars!'
+                        : 'Triggers a 5-second aerodynamic speed surge (~100 km/h) so you can overtake rivals and climb hills effortlessly!'}
                   </div>
                 </div>
               </div>
@@ -160,32 +167,39 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ gameMode, onClos
             </div>
           </div>
 
-          {/* Track Obstacles */}
+          {/* Track Obstacles & Tsunamis / Meteors */}
           <div className="rounded-xl border border-white/10 bg-slate-950/70 p-4">
             <h3 className="font-display text-base font-bold text-white">
-              Track Obstacles &amp; Ramps
+              {isSpeedboat
+                ? 'Ocean Hazards, Ramps & Tsunami Waves'
+                : 'Track Obstacles, Ramps & Meteors'}
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              Watch the road ahead! Steer left or right or jump over traffic cones, road barriers,
-              fallen logs, granite rocks, and slippery water puddles. Hitting an obstacle flicks
-              your {isF1 ? 'F1 car' : 'bicycle'} upward and slows you down—or aim for the bright{' '}
-              <strong>yellow ramps</strong> for even bigger air!
+              {isSpeedboat
+                ? 'Watch the water ahead! Steer or jump over harbor buoys, safety booms, driftwood, rocky reefs, and deep wake troughs—or hit yellow pontoon ramps for huge airborne launches! When a towering Tsunami wave charges down the ocean channel, answer the Science Quiz fast to part the sea and earn Hydro Boost, or the wave will crash into your boat!'
+                : `Watch the road ahead! Steer left or right or jump over traffic cones, road barriers, fallen logs, granite rocks, and slippery water puddles. Hitting an obstacle flicks your ${
+                    isF1 ? 'F1 car' : 'bicycle'
+                  } upward and slows you down—or aim for the bright yellow ramps for bigger air! Answer Meteor Warning quizzes quickly to cancel incoming meteors.`}
             </p>
           </div>
 
-          {/* Rival Grid / Peloton */}
+          {/* Rival Grid / Peloton / Fleet */}
           <div className="rounded-xl border border-white/10 bg-slate-950/70 p-4">
             <h3 className="font-display text-base font-bold text-white">
-              {isF1
-                ? 'F1 Mode & Aerodynamic Slipstream'
-                : 'Rival Cyclists & Slipstream Drafting'}
+              {isSpeedboat
+                ? 'Speedboat Fleet & Wake Drafting'
+                : isF1
+                  ? 'F1 Mode & Aerodynamic Slipstream'
+                  : 'Rival Cyclists & Slipstream Drafting'}
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              In 1-Player mode you race against 4 rival {isF1 ? 'F1 drivers' : 'club cyclists'}!{' '}
-              Win 3 first-place races in 1-Player mode to unlock{' '}
+              In 1-Player mode you race against 4 rival{' '}
+              {isSpeedboat ? 'offshore powerboats' : isF1 ? 'F1 drivers' : 'club cyclists'}! Win 3
+              first-place races in 1-Player mode to unlock{' '}
               <strong className="text-amber-300">FC Bayern Munich</strong>! In 2-Player (No AI)
-              mode it is purely Player 1 vs Player 2! Tuck closely behind the leader to catch their
-              aerodynamic slipstream tow for extra cruising speed!
+              mode it is purely Player 1 vs Player 2! Tuck closely behind the leader to catch their{' '}
+              {isSpeedboat ? 'wake slipstream' : 'aerodynamic slipstream tow'} for extra cruising
+              speed!
             </p>
           </div>
         </div>

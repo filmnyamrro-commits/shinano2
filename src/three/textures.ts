@@ -65,6 +65,60 @@ export function createAsphaltTexture(maxAnisotropy: number): THREE.CanvasTexture
   return texture;
 }
 
+export function createWaterCourseTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 1024;
+  const logical = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = seededRand(8821);
+
+  ctx.save();
+  ctx.scale(2, 2);
+
+  // Vivid stylized tropical ocean regatta water lane gradient
+  const grad = ctx.createLinearGradient(0, 0, logical, 0);
+  grad.addColorStop(0, '#0284c7');
+  grad.addColorStop(0.14, '#0ea5e9');
+  grad.addColorStop(0.5, '#22d3ee');
+  grad.addColorStop(0.86, '#0ea5e9');
+  grad.addColorStop(1, '#0284c7');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, logical, logical);
+
+  // Clean stylized arcade wave foam streaks & sun-glint ripples
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * logical;
+    const y = rand() * logical;
+    const w = 4 + rand() * 14;
+    const h = 14 + rand() * 44;
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(224, 249, 255, 0.16)' : 'rgba(2, 132, 199, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp bright aqua-white offshore race boundary wake lines
+  ctx.fillStyle = 'rgba(240, 249, 255, 0.72)';
+  ctx.fillRect(18, 0, 8, logical);
+  ctx.fillRect(logical - 26, 0, 8, logical);
+
+  // Dashed center regatta buoy guide line
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.fillRect(252, 28, 8, 180);
+  ctx.fillRect(252, 284, 8, 180);
+  ctx.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function createAsphaltBumpTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -577,6 +631,7 @@ export function createGroundTexture(envId: EnvironmentId, maxAnisotropy: number)
     coastal: { base: '#79b85c', a: '#e6c98a', b: '#5fa346' },
     snow: { base: '#eff7ff', a: '#d6eafc', b: '#ffffff' },
     night: { base: '#23324d', a: '#1b273d', b: '#2f4163' },
+    ocean: { base: '#0284c7', a: '#0ea5e9', b: '#0369a1' },
   };
 
   const p = palettes[envId];

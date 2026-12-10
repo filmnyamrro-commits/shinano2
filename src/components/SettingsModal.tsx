@@ -229,7 +229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="h-2 w-full cursor-pointer accent-amber-500"
             />
             <p className="mt-2 text-[11px] text-slate-400">
-              Controls bicycle chain clicks, F1 engine roar, tires, wind, braking, boost, quiz
+              Controls bicycle chain clicks, F1 &amp; speedboat engines, wind, braking, boost, quiz
               chimes, and crowd cheering.
             </p>
           </div>

@@ -2,17 +2,28 @@ import { EnvironmentConfig, GameMode } from '../types/game';
 
 export const F1_LENGTH_MULTIPLIER = 5.5;
 export const F1_TIME_MULTIPLIER = 1.1;
+export const SPEEDBOAT_LENGTH_MULTIPLIER = 5.7;
+export const SPEEDBOAT_TIME_MULTIPLIER = 1.1;
 
 export function getEffectiveEnvironment(
   env: EnvironmentConfig,
   gameMode: GameMode
 ): EnvironmentConfig {
-  if (gameMode !== 'f1') return env;
-  return {
-    ...env,
-    trackLengthMeters: Math.round(env.trackLengthMeters * F1_LENGTH_MULTIPLIER),
-    timeLimitSeconds: Math.round(env.timeLimitSeconds * F1_TIME_MULTIPLIER),
-  };
+  if (gameMode === 'f1') {
+    return {
+      ...env,
+      trackLengthMeters: Math.round(env.trackLengthMeters * F1_LENGTH_MULTIPLIER),
+      timeLimitSeconds: Math.round(env.timeLimitSeconds * F1_TIME_MULTIPLIER),
+    };
+  }
+  if (gameMode === 'speedboat') {
+    return {
+      ...env,
+      trackLengthMeters: Math.round(env.trackLengthMeters * SPEEDBOAT_LENGTH_MULTIPLIER),
+      timeLimitSeconds: Math.round(env.timeLimitSeconds * SPEEDBOAT_TIME_MULTIPLIER),
+    };
+  }
+  return env;
 }
 
 export const ENVIRONMENTS: EnvironmentConfig[] = [
@@ -187,6 +198,25 @@ export const ENVIRONMENTS: EnvironmentConfig[] = [
     roadDifficulty: 'Technical',
     accentHex: '#a78bfa',
   },
+  {
+    id: 'ocean',
+    name: 'Open Ocean',
+    subtitle: 'Pacific Offshore Regatta',
+    description:
+      'Sparkling turquoise open-ocean course framed by tropical volcanic islands, lighthouses, spectator yachts, and floating race buoys.',
+    trackLengthMeters: 1280,
+    timeLimitSeconds: 145,
+    skyColor: '#2fb8fa',
+    fogColor: '#9be4ff',
+    fogDensity: 0.0021,
+    sunColor: '#fffbeb',
+    sunIntensity: 2.1,
+    hemiSkyColor: '#c4efff',
+    hemiGroundColor: '#0284c7',
+    elevationGain: 'Ocean Swell',
+    roadDifficulty: 'Choppy',
+    accentHex: '#06b6d4',
+  },
 ];
 
 export const ENVIRONMENT_MAP: Record<EnvironmentConfig['id'], EnvironmentConfig> = {
@@ -199,4 +229,5 @@ export const ENVIRONMENT_MAP: Record<EnvironmentConfig['id'], EnvironmentConfig>
   coastal: ENVIRONMENTS[6],
   snow: ENVIRONMENTS[7],
   night: ENVIRONMENTS[8],
+  ocean: ENVIRONMENTS[9],
 };

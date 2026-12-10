@@ -1,4 +1,4 @@
-export type GameMode = 'cycling' | 'f1';
+export type GameMode = 'cycling' | 'f1' | 'speedboat';
 export type PlayerMode = '1p' | '2p';
 export type GraphicsQuality = 'high' | 'standard';
 
@@ -31,6 +31,7 @@ export type EnvironmentId =
   | 'stadium'
   | 'desert'
   | 'coastal'
+  | 'ocean'
   | 'snow'
   | 'night';
 
@@ -124,7 +125,7 @@ export interface EnvironmentConfig {
   hemiSkyColor: string;
   hemiGroundColor: string;
   elevationGain: string;
-  roadDifficulty: 'Smooth' | 'Technical' | 'Climbing';
+  roadDifficulty: 'Smooth' | 'Technical' | 'Climbing' | 'Choppy';
   accentHex: string;
 }
 
@@ -135,6 +136,9 @@ export type ObstacleAlertType =
   | 'meteor_incoming'
   | 'meteor_fling'
   | 'meteor_canceled'
+  | 'tsunami_incoming'
+  | 'tsunami_fling'
+  | 'tsunami_canceled'
   | null;
 
 export interface RacerStanding {

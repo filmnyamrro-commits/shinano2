@@ -80,6 +80,7 @@ function renderAlertBanner(
   timer: number,
   elapsedSeconds: number,
   isF1: boolean,
+  isSpeedboat: boolean,
   isPaused: boolean
 ): React.ReactNode {
   if (timer > 0 && alert && !isPaused) {
@@ -88,12 +89,27 @@ function renderAlertBanner(
         {alert === 'ramp' ? (
           <span className="flex items-center gap-1.5 text-amber-400">
             <Zap className="h-3.5 w-3.5" />
-            RAMP LAUNCH! CLEAR THE HAZARD!
+            {isSpeedboat ? 'WAVE RAMP! AIRBORNE LAUNCH!' : 'RAMP LAUNCH! CLEAR THE HAZARD!'}
           </span>
         ) : alert === 'puddle' ? (
           <span className="flex items-center gap-1.5 text-sky-300">
             <AlertTriangle className="h-3.5 w-3.5" />
-            WATER HAZARD! STEER AROUND!
+            {isSpeedboat ? 'WAKE TROUGH! STEER CLEAR!' : 'WATER HAZARD! STEER AROUND!'}
+          </span>
+        ) : alert === 'tsunami_incoming' ? (
+          <span className="flex items-center gap-1.5 text-cyan-300">
+            <AlertTriangle className="h-3.5 w-3.5 text-cyan-400" />
+            TSUNAMI WAVE INCOMING! ANSWER QUIZ TO PART THE SEA!
+          </span>
+        ) : alert === 'tsunami_fling' ? (
+          <span className="flex items-center gap-1.5 text-rose-400">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            TSUNAMI CRASH! SWEPT BACKWARD!
+          </span>
+        ) : alert === 'tsunami_canceled' ? (
+          <span className="flex items-center gap-1.5 text-emerald-300">
+            <Zap className="h-3.5 w-3.5 text-cyan-400" />
+            TSUNAMI CLEARED! HYDRO BOOST!
           </span>
         ) : alert === 'meteor_incoming' ? (
           <span className="flex items-center gap-1.5 text-orange-300">
@@ -123,7 +139,13 @@ function renderAlertBanner(
     return (
       <div className="mx-auto flex items-center gap-2 rounded-lg border border-emerald-400/40 bg-slate-950/92 px-3 py-1 text-[11px] font-bold text-emerald-300 shadow-lg">
         <Zap className="h-3.5 w-3.5 text-amber-400" />
-        <span>{isF1 ? 'LIGHTS OUT — RACE UNDERWAY!' : 'GO! PEDAL FOR THE WIN!'}</span>
+        <span>
+          {isSpeedboat
+            ? 'FULL THROTTLE — RIDE THE WAVES!'
+            : isF1
+              ? 'LIGHTS OUT — RACE UNDERWAY!'
+              : 'GO! PEDAL FOR THE WIN!'}
+        </span>
       </div>
     );
   }
@@ -133,21 +155,33 @@ function renderAlertBanner(
 function renderQuizCard(
   quiz: ActiveQuizState,
   isF1: boolean,
+  isSpeedboat: boolean,
   onAnswer: (idx: number) => void,
   keyHints: readonly string[],
   compact: boolean,
   playerLabel?: { text: string; badgeClass: string }
 ): React.ReactNode {
+  const isTsunami = Boolean(quiz.isMeteorCancel && isSpeedboat);
   return (
     <div
       className={`pointer-events-auto rounded-xl border bg-slate-950/92 shadow-2xl ${
         compact ? 'w-full max-w-[300px] p-2.5' : 'ml-auto w-full max-w-[330px] sm:max-w-[360px] p-3.5'
-      } ${quiz.isMeteorCancel ? 'border-orange-400/70' : 'border-white/20'}`}
+      } ${
+        isTsunami
+          ? 'border-cyan-400/75'
+          : quiz.isMeteorCancel
+            ? 'border-orange-400/70'
+            : 'border-white/20'
+      }`}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div
           className={`flex items-center gap-1.5 text-[11px] font-semibold min-w-0 ${
-            quiz.isMeteorCancel ? 'text-orange-400' : 'text-sky-400'
+            isTsunami
+              ? 'text-cyan-300'
+              : quiz.isMeteorCancel
+                ? 'text-orange-400'
+                : 'text-sky-400'
           }`}
         >
           {playerLabel && (
@@ -156,7 +190,8 @@ function renderQuizCard(
             </span>
           )}
           <span className="truncate">
-            G{quiz.question.grade} · {quiz.isMeteorCancel ? 'METEOR' : 'QUIZ'}
+            G{quiz.question.grade} ·{' '}
+            {isTsunami ? 'TSUNAMI' : quiz.isMeteorCancel ? 'METEOR' : 'QUIZ'}
           </span>
           <span className="text-slate-500">·</span>
           <span className="truncate text-slate-300">{quiz.question.category}</span>
@@ -169,9 +204,11 @@ function renderQuizCard(
                 className={`h-full transition-all duration-100 ${
                   quiz.timeRemaining <= 3
                     ? 'bg-rose-500'
-                    : quiz.isMeteorCancel
-                      ? 'bg-orange-400'
-                      : 'bg-sky-400'
+                    : isTsunami
+                      ? 'bg-cyan-400'
+                      : quiz.isMeteorCancel
+                        ? 'bg-orange-400'
+                        : 'bg-sky-400'
                 }`}
                 style={{
                   width: `${Math.min(100, (quiz.timeRemaining / Math.max(1, quiz.maxTime)) * 100)}%`,
@@ -190,30 +227,54 @@ function renderQuizCard(
       </div>
 
       {quiz.isMeteorCancel && quiz.status === 'answering' && (
-        <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-orange-400/50 bg-orange-500/20 px-2 py-1 text-[11px] font-bold text-orange-200">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-300" />
-          <span>ANSWER NOW TO CANCEL METEOR!</span>
+        <div
+          className={`mb-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+            isTsunami
+              ? 'border-cyan-400/55 bg-cyan-500/20 text-cyan-100'
+              : 'border-orange-400/50 bg-orange-500/20 text-orange-200'
+          }`}
+        >
+          <AlertTriangle
+            className={`h-3.5 w-3.5 shrink-0 ${isTsunami ? 'text-cyan-300' : 'text-orange-300'}`}
+          />
+          <span>
+            {isTsunami ? 'ANSWER NOW TO PART THE TSUNAMI!' : 'ANSWER NOW TO CANCEL METEOR!'}
+          </span>
         </div>
       )}
 
       {quiz.status === 'correct' && quiz.isMeteorCancel && (
         <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2 py-1 text-[11px] font-bold text-emerald-200">
           <Zap className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-          <span>METEOR CANCELED! SPEED RESTORED!</span>
+          <span>
+            {isTsunami ? 'TSUNAMI CLEARED! HYDRO BOOST!' : 'METEOR CANCELED! BACK ON PACE!'}
+          </span>
         </div>
       )}
 
       {quiz.status === 'correct' && !quiz.isMeteorCancel && (
         <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-bold text-emerald-300">
           <Zap className="h-3.5 w-3.5 shrink-0" />
-          <span>{isF1 ? 'CORRECT! ERS + DRS BOOST!' : 'CORRECT! TURBO BOOST!'}</span>
+          <span>
+            {isSpeedboat
+              ? 'CORRECT! HYDRO BOOST!'
+              : isF1
+                ? 'CORRECT! ERS + DRS BOOST!'
+                : 'CORRECT! TURBO BOOST!'}
+          </span>
         </div>
       )}
 
       {quiz.status === 'wrong' && (
         <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-300">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>{quiz.isMeteorCancel ? 'WRONG! METEOR FLING!' : 'WRONG! SPEED REDUCED!'}</span>
+          <span>
+            {quiz.isMeteorCancel
+              ? isTsunami
+                ? 'WRONG! TSUNAMI CRASH!'
+                : 'WRONG! METEOR FLING!'
+              : 'WRONG! SPEED REDUCED!'}
+          </span>
         </div>
       )}
 
@@ -289,6 +350,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   onTouchInputChangeP2,
 }) => {
   const isF1 = gameMode === 'f1';
+  const isSpeedboat = gameMode === 'speedboat';
   const is2P = telemetry.playerMode === '2p' && Boolean(telemetry.p2);
   const p2 = telemetry.p2;
 
@@ -466,12 +528,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   telemetry.obstacleAlertTimer,
                   telemetry.elapsedSeconds,
                   isF1,
+                  isSpeedboat,
                   isPaused
                 )}
               </div>
               {quiz &&
                 !isPaused &&
-                renderQuizCard(quiz, isF1, onAnswerQuestion, P1_QUIZ_KEYS, true, {
+                renderQuizCard(quiz, isF1, isSpeedboat, onAnswerQuestion, P1_QUIZ_KEYS, true, {
                   text: 'P1',
                   badgeClass: 'bg-amber-500 text-slate-950',
                 })}
@@ -485,13 +548,14 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                   p2.obstacleAlertTimer,
                   telemetry.elapsedSeconds,
                   isF1,
+                  isSpeedboat,
                   isPaused
                 )}
               </div>
               {quizP2 &&
                 !isPaused &&
                 onAnswerQuestionP2 &&
-                renderQuizCard(quizP2, isF1, onAnswerQuestionP2, P2_QUIZ_KEYS, true, {
+                renderQuizCard(quizP2, isF1, isSpeedboat, onAnswerQuestionP2, P2_QUIZ_KEYS, true, {
                   text: 'P2',
                   badgeClass: 'bg-sky-500 text-slate-950',
                 })}
@@ -581,18 +645,21 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 <div className="text-[10px] font-semibold uppercase text-slate-400">Status</div>
                 {isFlingingBack ? (
                   <div className="text-[11px] font-bold text-rose-400 font-mono-tabular">
-                    FLUNG {telemetry.meteorFlingRemaining.toFixed(1)}s
+                    {isSpeedboat ? 'SWEPT' : 'FLUNG'} {telemetry.meteorFlingRemaining.toFixed(1)}s
                   </div>
                 ) : isBoosted ? (
                   <div className="text-[11px] font-bold text-sky-400 font-mono-tabular">
-                    {isF1 ? 'ERS/DRS' : 'TURBO'} {telemetry.boostRemaining.toFixed(1)}s
+                    {isSpeedboat ? 'HYDRO' : isF1 ? 'ERS/DRS' : 'TURBO'}{' '}
+                    {telemetry.boostRemaining.toFixed(1)}s
                   </div>
                 ) : isPenalized ? (
                   <div className="text-[11px] font-bold text-rose-400 font-mono-tabular">
                     SLOW {telemetry.penaltyRemaining.toFixed(1)}s
                   </div>
                 ) : isDrafting ? (
-                  <div className="text-[11px] font-bold text-cyan-300">SLIPSTREAM</div>
+                  <div className="text-[11px] font-bold text-cyan-300">
+                    {isSpeedboat ? 'WAKE DRAFT' : 'SLIPSTREAM'}
+                  </div>
                 ) : (
                   <div className="text-[11px] font-semibold text-emerald-400">RACING</div>
                 )}
@@ -674,18 +741,21 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 <div className="text-[10px] font-semibold uppercase text-slate-400">Status</div>
                 {p2Flinging ? (
                   <div className="text-[11px] font-bold text-rose-400 font-mono-tabular">
-                    FLUNG {p2.meteorFlingRemaining.toFixed(1)}s
+                    {isSpeedboat ? 'SWEPT' : 'FLUNG'} {p2.meteorFlingRemaining.toFixed(1)}s
                   </div>
                 ) : p2Boosted ? (
                   <div className="text-[11px] font-bold text-sky-400 font-mono-tabular">
-                    {isF1 ? 'ERS/DRS' : 'TURBO'} {p2.boostRemaining.toFixed(1)}s
+                    {isSpeedboat ? 'HYDRO' : isF1 ? 'ERS/DRS' : 'TURBO'}{' '}
+                    {p2.boostRemaining.toFixed(1)}s
                   </div>
                 ) : p2Penalized ? (
                   <div className="text-[11px] font-bold text-rose-400 font-mono-tabular">
                     SLOW {p2.penaltyRemaining.toFixed(1)}s
                   </div>
                 ) : p2Drafting ? (
-                  <div className="text-[11px] font-bold text-cyan-300">SLIPSTREAM</div>
+                  <div className="text-[11px] font-bold text-cyan-300">
+                    {isSpeedboat ? 'WAKE DRAFT' : 'SLIPSTREAM'}
+                  </div>
                 ) : (
                   <div className="text-[11px] font-semibold text-emerald-400">RACING</div>
                 )}
@@ -743,7 +813,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
                 <div className="text-[11px] text-slate-400">
                   {environment.name}
-                  {isF1 ? ' · F1 GP' : ''}
+                  {isSpeedboat ? ' · Offshore 400' : isF1 ? ' · F1 GP' : ''}
                 </div>
               </div>
             </div>
@@ -769,7 +839,8 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           <div className="flex min-w-[200px] flex-1 max-w-md flex-col gap-1 px-2">
             <div className="flex items-center justify-between text-[11px] font-medium text-slate-300 font-mono-tabular">
               <span>
-                {telemetry.distanceMeters}m {isF1 ? 'driven' : 'ridden'}
+                {telemetry.distanceMeters}m{' '}
+                {isSpeedboat ? 'sailed' : isF1 ? 'driven' : 'ridden'}
               </span>
               <span className="text-amber-400 font-bold">{progressPct}%</span>
               <span>{remainingMeters}m left</span>
@@ -846,12 +917,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           </div>
         </div>
 
-        {/* Obstacle / Ramp / Meteor Alert Banner or Launch Callout */}
+        {/* Obstacle / Ramp / Meteor / Tsunami Alert Banner or Launch Callout */}
         {renderAlertBanner(
           telemetry.obstacleAlert,
           telemetry.obstacleAlertTimer,
           telemetry.elapsedSeconds,
           isF1,
+          isSpeedboat,
           isPaused
         )}
 
@@ -896,7 +968,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           {/* Science Question Card (Docked to the right side so center road & cyclist stay clear) */}
           {quiz &&
             !isPaused &&
-            renderQuizCard(quiz, isF1, onAnswerQuestion, OPTION_LETTERS, false)}
+            renderQuizCard(quiz, isF1, isSpeedboat, onAnswerQuestion, OPTION_LETTERS, false)}
         </div>
       </div>
 
@@ -965,12 +1037,14 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               {isFlingingBack ? (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400 font-mono-tabular">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  FLUNG BACK {telemetry.meteorFlingRemaining.toFixed(1)}s
+                  {isSpeedboat ? 'SWEPT BACK' : 'FLUNG BACK'}{' '}
+                  {telemetry.meteorFlingRemaining.toFixed(1)}s
                 </div>
               ) : isBoosted ? (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-sky-400 font-mono-tabular">
                   <Zap className="h-3.5 w-3.5" />
-                  {isF1 ? 'ERS/DRS' : 'TURBO'} {telemetry.boostRemaining.toFixed(1)}s
+                  {isSpeedboat ? 'HYDRO BOOST' : isF1 ? 'ERS/DRS' : 'TURBO'}{' '}
+                  {telemetry.boostRemaining.toFixed(1)}s
                 </div>
               ) : isPenalized ? (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-rose-400 font-mono-tabular">
@@ -980,7 +1054,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               ) : isDrafting ? (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
                   <Zap className="h-3.5 w-3.5" />
-                  SLIPSTREAM
+                  {isSpeedboat ? 'WAKE DRAFT' : 'SLIPSTREAM'}
                 </div>
               ) : (
                 <div className="text-xs font-semibold text-emerald-400">RACING</div>
@@ -1061,7 +1135,9 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
               aria-label="Accelerate"
             >
               <ChevronUp className="h-5 w-5" />
-              <span className="text-[10px] font-bold">{isF1 ? 'THROTTLE' : 'PEDAL'}</span>
+              <span className="text-[10px] font-bold">
+                {isSpeedboat || isF1 ? 'THROTTLE' : 'PEDAL'}
+              </span>
             </button>
           </div>
         )}

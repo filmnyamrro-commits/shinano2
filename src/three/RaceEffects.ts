@@ -340,8 +340,8 @@ export class RaceEffects {
         _color.setHex(i % 2 === 0 ? 0xd9f99d : 0xfef08a);
         m.vy = -0.25 + Math.random() * 0.45;
         m.scale = 0.45 + Math.random() * 0.65;
-      } else if (envId === 'coastal') {
-        _color.setHex(0xe0f2fe);
+      } else if (envId === 'coastal' || envId === 'ocean') {
+        _color.setHex(envId === 'ocean' ? (i % 2 === 0 ? 0xbae6fd : 0xffffff) : 0xe0f2fe);
         m.vy = 0.15 + Math.random() * 0.35;
         m.scale = 0.45 + Math.random() * 0.55;
       } else {
@@ -634,6 +634,62 @@ export class RaceEffects {
         2.5 + Math.random() * 6.0,
         Math.sin(a) * spd,
         i % 2 === 0 ? 0x34d399 : 0x38bdf8,
+        0.5,
+        1.3
+      );
+    }
+  }
+
+  public emitTsunamiImpact(x: number, y: number, z: number): void {
+    this.spawnRing(x, y + 0.25, z, 0, Math.PI / 2, 0, 0.5, 0, 0x06b6d4, 1.0, 7.2, 0.78);
+    this.spawnRing(x, y + 0.45, z, 0, Math.PI / 2, 0, 0.9, 0, 0xe0f2fe, 0.7, 5.2, 0.6);
+    for (let i = 0; i < 42; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 4.5 + Math.random() * 14.0;
+      this.spawnSpark(
+        x + (Math.random() - 0.5) * 0.9,
+        y + 0.4,
+        z + (Math.random() - 0.5) * 0.9,
+        Math.cos(a) * spd,
+        5.0 + Math.random() * 10.0,
+        Math.sin(a) * spd,
+        i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0x38bdf8 : 0x06b6d4,
+        0.55 + Math.random() * 0.42,
+        1.55
+      );
+    }
+    for (let i = 0; i < 20; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 6.5;
+      this.spawnPuff(
+        x + Math.cos(a) * 0.7,
+        y + 0.45,
+        z + Math.sin(a) * 0.7,
+        Math.cos(a) * spd,
+        2.2 + Math.random() * 4.2,
+        Math.sin(a) * spd,
+        i % 2 === 0 ? 0x38bdf8 : 0xf0f9ff,
+        0.8,
+        3.3,
+        0.88
+      );
+    }
+  }
+
+  public emitTsunamiCancel(x: number, y: number, z: number, yaw: number): void {
+    this.spawnRing(x, y + 0.7, z, yaw, 0, 0, 0.5, 0, 0x22d3ee, 0.65, 3.8, 0.52);
+    this.spawnRing(x, y + 0.7, z, yaw, Math.PI / 2, 0, 0.5, 0, 0x34d399, 0.7, 4.0, 0.52);
+    for (let i = 0; i < 24; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 3.5 + Math.random() * 8.0;
+      this.spawnSpark(
+        x,
+        y + 0.8,
+        z,
+        Math.cos(a) * spd,
+        2.5 + Math.random() * 6.0,
+        Math.sin(a) * spd,
+        i % 2 === 0 ? 0x22d3ee : 0xffffff,
         0.5,
         1.3
       );

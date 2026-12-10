@@ -14,7 +14,7 @@ import { MainMenu } from './components/MainMenu';
 import { PreRaceOverlay } from './components/PreRaceOverlay';
 import { ActiveQuizState, RaceHUD } from './components/RaceHUD';
 import { SettingsModal } from './components/SettingsModal';
-import { ENVIRONMENTS, getEffectiveEnvironment } from './data/environments';
+import { ENVIRONMENT_MAP, ENVIRONMENTS, getEffectiveEnvironment } from './data/environments';
 import { FOOTBALL_CLUBS } from './data/footballClubs';
 import { getDifficultyConfig, getQuestionsForGrade, shuffleQuestions } from './data/scienceQuestions';
 import { P2FinishStats, RacingEngine } from './three/RacingEngine';
@@ -361,19 +361,34 @@ export default function App() {
       let rating: RaceSummary['rating'] = 'C';
       let ratingTitle = 'Track Challenger';
       const isF1 = gameModeRef.current === 'f1';
+      const isSpeedboat = gameModeRef.current === 'speedboat';
       if (!completed) {
         rating = 'C';
         ratingTitle = 'Time Expired';
       } else if (position === 1 && accuracy >= 0.75 && timeRatio < 0.78) {
         rating = 'S';
-        ratingTitle = isF1 ? 'Grand Prix Champion' : 'Grand Tour Champion';
+        ratingTitle = isSpeedboat
+          ? 'Offshore Champion'
+          : isF1
+            ? 'Grand Prix Champion'
+            : 'Grand Tour Champion';
       } else if (position === 1 || (position <= 2 && accuracy >= 0.6)) {
         rating = 'A';
         ratingTitle =
-          position === 1 ? (isF1 ? 'Grand Prix Winner' : 'Stage Winner') : 'Podium Contender';
+          position === 1
+            ? isSpeedboat
+              ? 'Regatta Winner'
+              : isF1
+                ? 'Grand Prix Winner'
+                : 'Stage Winner'
+            : 'Podium Contender';
       } else {
         rating = 'B';
-        ratingTitle = isF1 ? 'Grid Finisher' : 'Peloton Finisher';
+        ratingTitle = isSpeedboat
+          ? 'Offshore Finisher'
+          : isF1
+            ? 'Grid Finisher'
+            : 'Peloton Finisher';
       }
 
       const activePlayerMode = playerModeRef.current;
@@ -801,6 +816,7 @@ export default function App() {
     clearQuizTimers();
     clearCountdownTimers();
     const isF1 = gameModeRef.current === 'f1';
+    const isSpeedboat = gameModeRef.current === 'speedboat';
     soundEngine.unlock();
     soundEngine.startMusic();
     soundEngine.setRacingLoopActive(false);
@@ -815,7 +831,7 @@ export default function App() {
     setScreen('countdown');
     setCountdownState({
       lightsLit: 0,
-      label: isF1 ? 'FORMATION SET' : 'ON YOUR MARKS',
+      label: isF1 ? 'FORMATION SET' : isSpeedboat ? 'ENGINES IDLE' : 'ON YOUR MARKS',
     });
 
     if (isF1) {
@@ -1183,6 +1199,13 @@ export default function App() {
       );
     }
     engineRef.current?.setGameMode(nextMode);
+    if (nextMode === 'speedboat' && envRef.current.id !== 'ocean') {
+      setSelectedEnv(ENVIRONMENT_MAP.ocean);
+      engineRef.current?.loadEnvironment(ENVIRONMENT_MAP.ocean);
+    } else if (nextMode !== 'speedboat' && envRef.current.id === 'ocean') {
+      setSelectedEnv(ENVIRONMENT_MAP.city);
+      engineRef.current?.loadEnvironment(ENVIRONMENT_MAP.city);
+    }
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -1359,17 +1382,26 @@ export default function App() {
               </>
             ) : (
               <>
-                <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-amber-400">
-                  Starting Line · {selectedEnv.name}
+                <div
+                  className={`text-[11px] font-bold uppercase tracking-[0.2em] ${
+                    gameMode === 'speedboat' ? 'text-cyan-400' : 'text-amber-400'
+                  }`}
+                >
+                  {gameMode === 'speedboat' ? 'Offshore Starting Gate' : 'Starting Line'} ·{' '}
+                  {selectedEnv.name}
                   {playerMode === '2p' ? ' · 2P NO AI' : ''}
                 </div>
                 <div className="font-display font-mono-tabular text-6xl font-bold leading-none text-white sm:text-7xl">
                   {countdownState.label}
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  {playerMode === '2p'
-                    ? 'P1 hold W · P2 hold Arrow Up to sprint · Esc to cancel'
-                    : 'Hold W / Arrow Up to sprint off the line · Esc to cancel'}
+                  {gameMode === 'speedboat'
+                    ? playerMode === '2p'
+                      ? 'P1 hold W · P2 hold Arrow Up to open throttle · Esc to cancel'
+                      : 'Hold W / Arrow Up to launch at full throttle · Esc to cancel'
+                    : playerMode === '2p'
+                      ? 'P1 hold W · P2 hold Arrow Up to sprint · Esc to cancel'
+                      : 'Hold W / Arrow Up to sprint off the line · Esc to cancel'}
                 </div>
               </>
             )}

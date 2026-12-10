@@ -9,6 +9,7 @@ import {
   createFinishBannerTexture,
   createGroundTexture,
   createSkyDomeTexture,
+  createWaterCourseTexture,
 } from './textures';
 
 export type TrackObstacleType = 'cone' | 'barrier' | 'puddle' | 'rock' | 'log' | 'ramp';
@@ -38,6 +39,7 @@ export interface TrackData {
   resetObstacles: () => void;
   setStartLights: (litCount: number) => void;
   updateEnvironment: (dt: number) => void;
+  sampleWaveAt: (x: number, z: number, outGrad?: { dx: number; dz: number }) => number;
   updateFans: (
     elapsedSeconds: number,
     playerDistanceMeters: number,
@@ -48,6 +50,145 @@ export interface TrackData {
 }
 
 const _fanDummy = new THREE.Object3D();
+
+const OCEAN_WAVE_GLSL = `
+float computeOceanWave(vec2 xz, float t, out vec2 grad) {
+  float p1 = xz.x * 0.072 + xz.y * 0.058 - t * 2.25;
+  float p2 = xz.x * -0.055 + xz.y * 0.14 - t * 3.05;
+  float p3 = xz.x * 0.165 - xz.y * 0.115 + t * 3.75;
+  float h = sin(p1) * 0.34 + sin(p2) * 0.20 + cos(p3) * 0.08;
+  float c1 = cos(p1) * 0.34;
+  float c2 = cos(p2) * 0.20;
+  float s3 = -sin(p3) * 0.08;
+  grad.x = c1 * 0.072 + c2 * -0.055 + s3 * 0.165;
+  grad.y = c1 * 0.058 + c2 * 0.14 + s3 * -0.115;
+  return h;
+}
+`;
+
+function sampleOceanWaveHeight(
+  x: number,
+  z: number,
+  t: number,
+  waveScale: number,
+  outGrad?: { dx: number; dz: number }
+): number {
+  const p1 = x * 0.072 + z * 0.058 - t * 2.25;
+  const p2 = x * -0.055 + z * 0.14 - t * 3.05;
+  const p3 = x * 0.165 - z * 0.115 + t * 3.75;
+  const h = (Math.sin(p1) * 0.34 + Math.sin(p2) * 0.20 + Math.cos(p3) * 0.08) * waveScale;
+  if (outGrad) {
+    const c1 = Math.cos(p1) * 0.34;
+    const c2 = Math.cos(p2) * 0.20;
+    const s3 = -Math.sin(p3) * 0.08;
+    outGrad.dx = (c1 * 0.072 + c2 * -0.055 + s3 * 0.165) * waveScale;
+    outGrad.dz = (c1 * 0.058 + c2 * 0.14 + s3 * -0.115) * waveScale;
+  }
+  return h;
+}
+
+function applyOceanWaveShader(
+  mat: THREE.MeshStandardMaterial,
+  timeUniform: { value: number },
+  waveScale: number,
+  troughHex: number,
+  crestHex: number,
+  cacheKey: string
+): void {
+  const troughColor = new THREE.Color(troughHex);
+  const crestColor = new THREE.Color(crestHex);
+  mat.customProgramCacheKey = () => cacheKey;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaveTime = timeUniform;
+    shader.uniforms.uWaveScale = { value: waveScale };
+    shader.uniforms.uTroughTint = { value: troughColor };
+    shader.uniforms.uCrestTint = { value: crestColor };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWaveTime;
+uniform float uWaveScale;
+varying float vWaveHeight;
+varying vec2 vWaveXZ;
+${OCEAN_WAVE_GLSL}`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+vec3 _oceanWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+vec2 _oceanGrad = vec2(0.0);
+float _oceanH = computeOceanWave(_oceanWorld.xz, uWaveTime, _oceanGrad) * uWaveScale;
+objectNormal = normalize(vec3(-_oceanGrad.x * uWaveScale, 1.0, -_oceanGrad.y * uWaveScale));`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+transformed.y += _oceanH;
+vWaveHeight = _oceanH;
+vWaveXZ = _oceanWorld.xz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWaveTime;
+uniform float uWaveScale;
+uniform vec3 uTroughTint;
+uniform vec3 uCrestTint;
+varying float vWaveHeight;
+varying vec2 vWaveXZ;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float _wScaleSafe = max(uWaveScale, 0.01);
+float _crest = smoothstep(-0.28 * _wScaleSafe, 0.44 * _wScaleSafe, vWaveHeight);
+diffuseColor.rgb = mix(diffuseColor.rgb, uTroughTint, (1.0 - _crest) * 0.30);
+diffuseColor.rgb = mix(diffuseColor.rgb, uCrestTint, _crest * 0.46);
+float _foamNoise = sin(vWaveXZ.x * 0.42 + vWaveXZ.y * 0.36 - uWaveTime * 2.4) * 0.055
+                 + cos(vWaveXZ.x * 0.25 - vWaveXZ.y * 0.51 + uWaveTime * 1.9) * 0.045;
+float _foam = smoothstep(0.28 * _wScaleSafe, 0.52 * _wScaleSafe, vWaveHeight + _foamNoise);
+float _sparkle = smoothstep(0.92, 0.995, sin(vWaveXZ.x * 1.15 - uWaveTime * 3.1) * cos(vWaveXZ.y * 1.15 + uWaveTime * 2.7));
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.98, 1.0), clamp(_foam * 0.68 + _sparkle * 0.22, 0.0, 0.85));`
+      );
+  };
+}
+
+function applyFloatingBobShader(
+  mat: THREE.Material,
+  timeUniform: { value: number },
+  waveScale: number,
+  cacheKey: string
+): void {
+  mat.customProgramCacheKey = () => cacheKey;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaveTime = timeUniform;
+    shader.uniforms.uWaveScale = { value: waveScale };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWaveTime;
+uniform float uWaveScale;
+${OCEAN_WAVE_GLSL}`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vec3 _instWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+#ifdef USE_INSTANCING
+  _instWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+#endif
+vec2 _bGrad = vec2(0.0);
+float _bWave = computeOceanWave(_instWorld.xz, uWaveTime, _bGrad) * uWaveScale;
+transformed.y += _bWave;`
+      );
+  };
+}
 
 interface FanEntry {
   x: number;
@@ -60,12 +201,18 @@ interface FanEntry {
   flagIdx: number;
 }
 
-function generateTrackPoints(env: EnvironmentConfig, isF1: boolean): THREE.Vector3[] {
-  const numControl = isF1 ? 48 : 28;
+function generateTrackPoints(
+  env: EnvironmentConfig,
+  isF1: boolean,
+  isSpeedboat: boolean
+): THREE.Vector3[] {
+  const isHighSpeed = isF1 || isSpeedboat;
+  const numControl = isHighSpeed ? 48 : 28;
   const pts: THREE.Vector3[] = [];
   const stepZ = env.trackLengthMeters / (numControl - 1);
-  const latScale = isF1 ? 1.25 : 1.0;
-  const waveCycles = isF1 ? 1.55 : 1.0;
+  const latScale = isHighSpeed ? 1.25 : 1.0;
+  const waveCycles = isHighSpeed ? 1.55 : 1.0;
+  const isWaterCourse = isSpeedboat || env.id === 'ocean';
 
   for (let i = 0; i < numControl; i++) {
     const z = i * stepZ;
@@ -74,7 +221,14 @@ function generateTrackPoints(env: EnvironmentConfig, isF1: boolean): THREE.Vecto
     let x = 0;
     let y = 0;
 
-    if (env.id === 'city') {
+    if (isWaterCourse) {
+      // Sweeping open-ocean offshore raceway at sea level (live 3D swells provided by ocean wave shader)
+      x =
+        (Math.sin(u * Math.PI * 3.8 * waveCycles) * 32 +
+          Math.sin(u * Math.PI * 1.6 * waveCycles) * 14) *
+        latScale;
+      y = 0;
+    } else if (env.id === 'city') {
       // Sweeping urban boulevard S-curves & gentle overpasses
       x = (Math.sin(u * Math.PI * 4.0 * waveCycles) * 28 + Math.sin(u * Math.PI * 1.5 * waveCycles) * 14) * latScale;
       y = Math.sin(u * Math.PI * 3.0 * waveCycles) * 2.8 + u * (isF1 ? 10 : 6);
@@ -137,17 +291,26 @@ export function buildTrackAndEnvironment(
   clubColors?: { primary: string; secondary: string; accent: string }
 ): TrackData {
   const isF1 = gameMode === 'f1';
+  const isSpeedboat = gameMode === 'speedboat';
+  const isHighSpeed = isF1 || isSpeedboat;
+  const isWaterTrack = isSpeedboat || env.id === 'ocean';
   const group = new THREE.Group();
-  const roadHalfWidth = isF1 ? 9.8 : 5.4; // 19.6m wide F1 GP circuit vs 10.8m cycling road
+  const roadHalfWidth = isSpeedboat ? 10.5 : isF1 ? 9.8 : 5.4;
 
-  const controlPoints = generateTrackPoints(env, isF1);
+  const controlPoints = generateTrackPoints(env, isF1, isSpeedboat);
   const curve = new THREE.CatmullRomCurve3(controlPoints, false, 'catmullrom', 0.5);
   const totalLength = curve.getLength();
 
   const disposables: { dispose: () => void }[] = [];
+  const waveTimeUniform = { value: 0 };
+  const oceanWaveScale = isWaterTrack ? 1.0 : env.id === 'coastal' ? 0.9 : env.id === 'night' ? 0.55 : 0;
 
   // Atmospheric Sky Gradient + Cloud/Star Dome
-  const skyTex = createSkyDomeTexture(env.id, env.skyColor, env.fogColor);
+  const skyTex = createSkyDomeTexture(
+    isWaterTrack && env.id !== 'night' ? 'ocean' : env.id,
+    env.skyColor,
+    env.fogColor
+  );
   const skyGeo = new THREE.SphereGeometry(520, 48, 28);
   const skyMat = new THREE.MeshBasicMaterial({
     map: skyTex,
@@ -160,8 +323,9 @@ export function buildTrackAndEnvironment(
   group.add(skyDome);
   disposables.push(skyTex, skyGeo, skyMat);
 
-  // 1. Build Ribbon Road & Curbs Geometry
-  const segments = isF1 ? 1150 : 600;
+  // 1. Build Ribbon Road / Water Channel & Curbs Geometry
+  const segments = isHighSpeed ? 1150 : 600;
+  const roadCols = isWaterTrack ? 8 : 1;
   const roadPositions: number[] = [];
   const roadUvs: number[] = [];
   const roadIndices: number[] = [];
@@ -176,9 +340,14 @@ export function buildTrackAndEnvironment(
   const tan = new THREE.Vector3();
   const right = new THREE.Vector3();
 
-  // Terrain ground mesh following track elevation smoothly beneath everything
+  // Terrain / Open Ocean ground mesh
   const groundSize = totalLength + 600;
-  const groundGeo = new THREE.PlaneGeometry(isF1 ? 720 : 520, groundSize, 44, isF1 ? 260 : 140);
+  const groundGeo = new THREE.PlaneGeometry(
+    isHighSpeed ? 720 : 520,
+    groundSize,
+    isWaterTrack ? (isHighSpeed ? 88 : 64) : 44,
+    isWaterTrack ? (isHighSpeed ? 340 : 210) : isHighSpeed ? 260 : 140
+  );
   groundGeo.rotateX(-Math.PI / 2);
   const groundAttr = groundGeo.attributes.position;
   for (let i = 0; i < groundAttr.count; i++) {
@@ -191,7 +360,9 @@ export function buildTrackAndEnvironment(
     const distFromRoad = Math.abs(gx - cPt.x);
 
     let gy = cPt.y - 0.12;
-    if (distFromRoad > roadHalfWidth + 2.5) {
+    if (isWaterTrack) {
+      gy = -0.14;
+    } else if (distFromRoad > roadHalfWidth + 2.5) {
       const hillFactor = Math.min((distFromRoad - (roadHalfWidth + 2.5)) / 40, 1);
       if (env.id === 'mountain' || env.id === 'snow') {
         gy += Math.sin(gx * 0.05 + gz * 0.03) * 14 * hillFactor + hillFactor * 10;
@@ -219,25 +390,28 @@ export function buildTrackAndEnvironment(
   }
   groundGeo.computeVertexNormals();
 
-  const groundTex = createGroundTexture(env.id, maxAnisotropy);
+  const groundTex = createGroundTexture(isWaterTrack ? 'ocean' : env.id, maxAnisotropy);
   const groundMat = new THREE.MeshStandardMaterial({
     map: groundTex,
-    roughness: 0.85,
-    metalness: 0.0,
+    roughness: isWaterTrack ? 0.2 : 0.85,
+    metalness: isWaterTrack ? 0.16 : 0.0,
+    envMapIntensity: isWaterTrack ? 0.95 : 0.5,
   });
+  if (isWaterTrack) {
+    applyOceanWaveShader(groundMat, waveTimeUniform, oceanWaveScale, 0x03457c, 0x22d3ee, 'ocean-ground-wave-v1');
+  }
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
   groundMesh.receiveShadow = true;
   group.add(groundMesh);
   disposables.push(groundGeo, groundTex, groundMat);
 
-  // Build Road + Curbs vertices along curve
+  // Build Road + Curbs vertices along curve (subdivided cross-section for ocean water waves)
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     curve.getPointAt(t, pos);
     curve.getTangentAt(t, tan).normalize();
     right.crossVectors(up, tan).normalize();
 
-    // Road left & right
     const leftX = pos.x - right.x * roadHalfWidth;
     const leftY = pos.y + 0.02;
     const leftZ = pos.z - right.z * roadHalfWidth;
@@ -246,11 +420,15 @@ export function buildTrackAndEnvironment(
     const rightY = pos.y + 0.02;
     const rightZ = pos.z + right.z * roadHalfWidth;
 
-    roadPositions.push(leftX, leftY, leftZ, rightX, rightY, rightZ);
-    const vCoord = t * (totalLength / (isF1 ? 14 : 10));
-    roadUvs.push(0, vCoord, 1, vCoord);
+    const vCoord = t * (totalLength / (isHighSpeed ? 14 : 10));
+    for (let c = 0; c <= roadCols; c++) {
+      const frac = c / roadCols;
+      const lat = -roadHalfWidth + frac * (roadHalfWidth * 2);
+      roadPositions.push(pos.x + right.x * lat, leftY, pos.z + right.z * lat);
+      roadUvs.push(frac, vCoord);
+    }
 
-    // Racing curbs on both sides (wider FIA GP kerbs in F1 mode)
+    // Racing curbs on both sides (skipped on open ocean channel)
     const curbW = isF1 ? 0.95 : 0.65;
     const isRed = i % 2 === 0;
     const cr = isRed ? 0.88 : 0.95;
@@ -274,8 +452,16 @@ export function buildTrackAndEnvironment(
     curbColors.push(cr, cg, cb, cr, cg, cb);
 
     if (i < segments) {
-      const base = i * 2;
-      roadIndices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      const rowStride = roadCols + 1;
+      const rowBase = i * rowStride;
+      const nextRowBase = (i + 1) * rowStride;
+      for (let c = 0; c < roadCols; c++) {
+        const a = rowBase + c;
+        const b = rowBase + c + 1;
+        const d = nextRowBase + c;
+        const e = nextRowBase + c + 1;
+        roadIndices.push(a, b, d, b, e, d);
+      }
 
       const cBase = i * 4;
       // Left curb quad
@@ -291,115 +477,181 @@ export function buildTrackAndEnvironment(
   roadGeo.setIndex(roadIndices);
   roadGeo.computeVertexNormals();
 
-  const asphaltTex = createAsphaltTexture(maxAnisotropy);
+  const surfaceTex = isWaterTrack
+    ? createWaterCourseTexture(maxAnisotropy)
+    : createAsphaltTexture(maxAnisotropy);
   const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    roughness: 0.78,
-    metalness: 0.02,
-    envMapIntensity: 0.5,
+    map: surfaceTex,
+    roughness: isWaterTrack ? 0.18 : 0.78,
+    metalness: isWaterTrack ? 0.16 : 0.02,
+    envMapIntensity: isWaterTrack ? 0.95 : 0.5,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  if (isWaterTrack) {
+    applyOceanWaveShader(roadMat, waveTimeUniform, oceanWaveScale, 0x02518c, 0x38bdf8, 'ocean-channel-wave-v1');
+  }
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
-  disposables.push(roadGeo, asphaltTex, roadMat);
+  disposables.push(roadGeo, surfaceTex, roadMat);
 
-  const curbGeo = new THREE.BufferGeometry();
-  curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPositions, 3));
-  curbGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUvs, 2));
-  curbGeo.setAttribute('color', new THREE.Float32BufferAttribute(curbColors, 3));
-  curbGeo.setIndex(curbIndices);
-  curbGeo.computeVertexNormals();
-  const curbMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.65,
-    metalness: 0.02,
-  });
-  const curbMesh = new THREE.Mesh(curbGeo, curbMat);
-  curbMesh.receiveShadow = true;
-  group.add(curbMesh);
-  disposables.push(curbGeo, curbMat);
+  if (isWaterTrack) {
+    // 1b-ocean. Floating Regatta Lane Marker Buoys lining both edges of the ocean raceway
+    const buoyCount = isHighSpeed ? 260 : 140;
+    const bFloatGeo = new THREE.CylinderGeometry(0.52, 0.56, 0.24, 12);
+    const bFloatMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const bTowerGeo = new THREE.CylinderGeometry(0.2, 0.36, 0.95, 10);
+    const bTowerMat = new THREE.MeshStandardMaterial({ roughness: 0.35, metalness: 0.15 });
+    const bCapGeo = new THREE.SphereGeometry(0.18, 10, 8);
+    const bCapMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
 
-  // 1b. Continuous Metallic Armco Guardrails & Support Posts along Circuit
-  const railPositions: number[] = [];
-  const railIndices: number[] = [];
-  const railEdgeOffset = roadHalfWidth + (isF1 ? 1.55 : 1.15);
-  const railSegments = isF1 ? 420 : 220;
-  for (let i = 0; i <= railSegments; i++) {
-    const t = i / railSegments;
-    curve.getPointAt(t, pos);
-    curve.getTangentAt(t, tan).normalize();
-    right.crossVectors(up, tan).normalize();
+    applyFloatingBobShader(bFloatMat, waveTimeUniform, oceanWaveScale, 'ocean-buoy-float-v1');
+    applyFloatingBobShader(bTowerMat, waveTimeUniform, oceanWaveScale, 'ocean-buoy-tower-v1');
+    applyFloatingBobShader(bCapMat, waveTimeUniform, oceanWaveScale, 'ocean-buoy-cap-v1');
 
-    const lx = pos.x - right.x * railEdgeOffset;
-    const lz = pos.z - right.z * railEdgeOffset;
-    const rx = pos.x + right.x * railEdgeOffset;
-    const rz = pos.z + right.z * railEdgeOffset;
+    const bFloats = new THREE.InstancedMesh(bFloatGeo, bFloatMat, buoyCount * 2);
+    const bTowers = new THREE.InstancedMesh(bTowerGeo, bTowerMat, buoyCount * 2);
+    const bCaps = new THREE.InstancedMesh(bCapGeo, bCapMat, buoyCount * 2);
+    bTowers.castShadow = true;
 
-    railPositions.push(
-      lx, pos.y + 0.42, lz,
-      lx, pos.y + 0.78, lz,
-      rx, pos.y + 0.42, rz,
-      rx, pos.y + 0.78, rz
-    );
-    if (i < railSegments) {
-      const b = i * 4;
-      railIndices.push(
-        b, b + 4, b + 1, b + 1, b + 4, b + 5,
-        b + 2, b + 3, b + 6, b + 3, b + 7, b + 6
-      );
+    const buoyOffset = roadHalfWidth + 0.9;
+    for (let i = 0; i < buoyCount; i++) {
+      const t = i / (buoyCount - 1);
+      curve.getPointAt(t, pos);
+      curve.getTangentAt(t, tan).normalize();
+      right.crossVectors(up, tan).normalize();
+
+      [-1, 1].forEach((side, sIdx) => {
+        const idx = i * 2 + sIdx;
+        const bx = pos.x + right.x * side * buoyOffset;
+        const bz = pos.z + right.z * side * buoyOffset;
+        const by = pos.y;
+
+        dummy.position.set(bx, by + 0.08, bz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bFloats.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(bx, by + 0.62, bz);
+        dummy.updateMatrix();
+        bTowers.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(bx, by + 1.15, bz);
+        dummy.updateMatrix();
+        bCaps.setMatrixAt(idx, dummy.matrix);
+
+        color.setHex(side < 0 ? (i % 2 === 0 ? 0xf97316 : 0xef4444) : i % 2 === 0 ? 0x06b6d4 : 0xfacc15);
+        bTowers.setColorAt(idx, color);
+      });
     }
-  }
-  const railGeo = new THREE.BufferGeometry();
-  railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
-  railGeo.setIndex(railIndices);
-  railGeo.computeVertexNormals();
-  const isWoodRail = env.id === 'forest' || env.id === 'countryside';
-  const railMat = new THREE.MeshStandardMaterial({
-    color: isWoodRail ? 0xa3784f : 0xcbd5e1,
-    metalness: isWoodRail ? 0.05 : 0.35,
-    roughness: isWoodRail ? 0.78 : 0.45,
-    side: THREE.DoubleSide,
-  });
-  const railMesh = new THREE.Mesh(railGeo, railMat);
-  railMesh.receiveShadow = true;
-  group.add(railMesh);
-  disposables.push(railGeo, railMat);
-
-  const railPostCount = isF1 ? 260 : 140;
-  const railPostGeo = new THREE.BoxGeometry(0.11, 0.84, 0.11);
-  const railPostMat = new THREE.MeshStandardMaterial({
-    color: isWoodRail ? 0x5e4229 : 0x475569,
-    metalness: isWoodRail ? 0.05 : 0.65,
-    roughness: isWoodRail ? 0.9 : 0.4,
-  });
-  const railPosts = new THREE.InstancedMesh(railPostGeo, railPostMat, railPostCount * 2);
-  railPosts.receiveShadow = true;
-  for (let i = 0; i < railPostCount; i++) {
-    const t = i / (railPostCount - 1);
-    curve.getPointAt(t, pos);
-    curve.getTangentAt(t, tan).normalize();
-    right.crossVectors(up, tan).normalize();
-    const yaw = Math.atan2(tan.x, tan.z);
-
-    [-1, 1].forEach((side, sIdx) => {
-      const dist = railEdgeOffset + (side < 0 ? 0.08 : 0.08);
-      _fanDummy.position.set(pos.x + right.x * side * dist, pos.y + 0.42, pos.z + right.z * side * dist);
-      _fanDummy.rotation.set(0, yaw, 0);
-      _fanDummy.scale.set(1, 1, 1);
-      _fanDummy.updateMatrix();
-      railPosts.setMatrixAt(i * 2 + sIdx, _fanDummy.matrix);
+    bFloats.instanceMatrix.needsUpdate = true;
+    bTowers.instanceMatrix.needsUpdate = true;
+    bCaps.instanceMatrix.needsUpdate = true;
+    if (bTowers.instanceColor) bTowers.instanceColor.needsUpdate = true;
+    bFloats.computeBoundingSphere();
+    bTowers.computeBoundingSphere();
+    bCaps.computeBoundingSphere();
+    group.add(bFloats, bTowers, bCaps);
+    disposables.push(bFloatGeo, bFloatMat, bTowerGeo, bTowerMat, bCapGeo, bCapMat);
+  } else {
+    const curbGeo = new THREE.BufferGeometry();
+    curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPositions, 3));
+    curbGeo.setAttribute('uv', new THREE.Float32BufferAttribute(curbUvs, 2));
+    curbGeo.setAttribute('color', new THREE.Float32BufferAttribute(curbColors, 3));
+    curbGeo.setIndex(curbIndices);
+    curbGeo.computeVertexNormals();
+    const curbMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.65,
+      metalness: 0.02,
     });
-  }
-  railPosts.instanceMatrix.needsUpdate = true;
-  railPosts.computeBoundingSphere();
-  group.add(railPosts);
-  disposables.push(railPostGeo, railPostMat);
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.receiveShadow = true;
+    group.add(curbMesh);
+    disposables.push(curbGeo, curbMat);
 
-  // 1c. FIA 5-Light Overhead Start Gantry & Painted Grid Slots
-  const gantryDist = isF1 ? 29.0 : 16.5;
+    // 1b. Continuous Metallic Armco Guardrails & Support Posts along Circuit
+    const railPositions: number[] = [];
+    const railIndices: number[] = [];
+    const railEdgeOffset = roadHalfWidth + (isF1 ? 1.55 : 1.15);
+    const railSegments = isF1 ? 420 : 220;
+    for (let i = 0; i <= railSegments; i++) {
+      const t = i / railSegments;
+      curve.getPointAt(t, pos);
+      curve.getTangentAt(t, tan).normalize();
+      right.crossVectors(up, tan).normalize();
+
+      const lx = pos.x - right.x * railEdgeOffset;
+      const lz = pos.z - right.z * railEdgeOffset;
+      const rx = pos.x + right.x * railEdgeOffset;
+      const rz = pos.z + right.z * railEdgeOffset;
+
+      railPositions.push(
+        lx, pos.y + 0.42, lz,
+        lx, pos.y + 0.78, lz,
+        rx, pos.y + 0.42, rz,
+        rx, pos.y + 0.78, rz
+      );
+      if (i < railSegments) {
+        const b = i * 4;
+        railIndices.push(
+          b, b + 4, b + 1, b + 1, b + 4, b + 5,
+          b + 2, b + 3, b + 6, b + 3, b + 7, b + 6
+        );
+      }
+    }
+    const railGeo = new THREE.BufferGeometry();
+    railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
+    railGeo.setIndex(railIndices);
+    railGeo.computeVertexNormals();
+    const isWoodRail = env.id === 'forest' || env.id === 'countryside';
+    const railMat = new THREE.MeshStandardMaterial({
+      color: isWoodRail ? 0xa3784f : 0xcbd5e1,
+      metalness: isWoodRail ? 0.05 : 0.35,
+      roughness: isWoodRail ? 0.78 : 0.45,
+      side: THREE.DoubleSide,
+    });
+    const railMesh = new THREE.Mesh(railGeo, railMat);
+    railMesh.receiveShadow = true;
+    group.add(railMesh);
+    disposables.push(railGeo, railMat);
+
+    const railPostCount = isF1 ? 260 : 140;
+    const railPostGeo = new THREE.BoxGeometry(0.11, 0.84, 0.11);
+    const railPostMat = new THREE.MeshStandardMaterial({
+      color: isWoodRail ? 0x5e4229 : 0x475569,
+      metalness: isWoodRail ? 0.05 : 0.65,
+      roughness: isWoodRail ? 0.9 : 0.4,
+    });
+    const railPosts = new THREE.InstancedMesh(railPostGeo, railPostMat, railPostCount * 2);
+    railPosts.receiveShadow = true;
+    for (let i = 0; i < railPostCount; i++) {
+      const t = i / (railPostCount - 1);
+      curve.getPointAt(t, pos);
+      curve.getTangentAt(t, tan).normalize();
+      right.crossVectors(up, tan).normalize();
+      const yaw = Math.atan2(tan.x, tan.z);
+
+      [-1, 1].forEach((side, sIdx) => {
+        const dist = railEdgeOffset + (side < 0 ? 0.08 : 0.08);
+        _fanDummy.position.set(pos.x + right.x * side * dist, pos.y + 0.42, pos.z + right.z * side * dist);
+        _fanDummy.rotation.set(0, yaw, 0);
+        _fanDummy.scale.set(1, 1, 1);
+        _fanDummy.updateMatrix();
+        railPosts.setMatrixAt(i * 2 + sIdx, _fanDummy.matrix);
+      });
+    }
+    railPosts.instanceMatrix.needsUpdate = true;
+    railPosts.computeBoundingSphere();
+    group.add(railPosts);
+    disposables.push(railPostGeo, railPostMat);
+  }
+
+  // 1c. FIA / Regatta 5-Light Overhead Start Gantry & Painted Grid Slots
+  const gantryDist = isHighSpeed ? 29.0 : 16.5;
   const gantryT = THREE.MathUtils.clamp(gantryDist / totalLength, 0, 1);
   const gPos = curve.getPointAt(gantryT);
   const gTan = curve.getTangentAt(gantryT).normalize();
@@ -408,7 +660,7 @@ export function buildTrackAndEnvironment(
   gantryGroup.rotation.y = Math.atan2(gTan.x, gTan.z);
 
   const gantrySteelMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
+    color: isWaterTrack ? 0x0f172a : 0x1e293b,
     metalness: 0.78,
     roughness: 0.32,
   });
@@ -437,7 +689,19 @@ export function buildTrackAndEnvironment(
   const startStrip = new THREE.Mesh(startStripGeo, startLineMat);
   startStrip.position.set(0, 0.036, 0);
 
-  gantryGroup.add(gLegL, gLegR, gantryBeam, startStrip);
+  gantryGroup.add(gLegL, gLegR, gantryBeam);
+  if (!isWaterTrack) {
+    gantryGroup.add(startStrip);
+  } else {
+    const floatMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
+    const floatGeo = new THREE.BoxGeometry(1.4, 0.42, 2.4);
+    const fL = new THREE.Mesh(floatGeo, floatMat);
+    fL.position.set(-roadHalfWidth - 0.85, 0.14, 0);
+    const fR = new THREE.Mesh(floatGeo, floatMat);
+    fR.position.set(roadHalfWidth + 0.85, 0.14, 0);
+    gantryGroup.add(fL, fR);
+    disposables.push(floatMat, floatGeo);
+  }
 
   const startLightMats: THREE.MeshStandardMaterial[] = [];
   const podHousingGeo = new THREE.BoxGeometry(0.46, 0.82, 0.28);
@@ -477,8 +741,8 @@ export function buildTrackAndEnvironment(
     ...startLightMats
   );
 
-  // Painted Starting Grid Boxes for F1 & Cycling
-  const gridSlotOffsets = isF1
+  // Painted Starting Grid Boxes for F1 & Cycling (hidden on open ocean water)
+  const gridSlotOffsets = isHighSpeed
     ? [
         { d: 24.0, lat: -4.4 },
         { d: 19.0, lat: 4.4 },
@@ -493,37 +757,39 @@ export function buildTrackAndEnvironment(
         { d: 6.0, lat: 1.3 },
         { d: 4.0, lat: 0 },
       ];
-  const gridFrontGeo = new THREE.PlaneGeometry(isF1 ? 1.85 : 0.9, 0.18);
+  const gridFrontGeo = new THREE.PlaneGeometry(isHighSpeed ? 1.85 : 0.9, 0.18);
   gridFrontGeo.rotateX(-Math.PI / 2);
-  const gridSideGeo = new THREE.PlaneGeometry(0.14, isF1 ? 1.5 : 0.75);
+  const gridSideGeo = new THREE.PlaneGeometry(0.14, isHighSpeed ? 1.5 : 0.75);
   gridSideGeo.rotateX(-Math.PI / 2);
   disposables.push(gridFrontGeo, gridSideGeo);
 
-  gridSlotOffsets.forEach((slot) => {
-    const st = THREE.MathUtils.clamp(slot.d / totalLength, 0, 1);
-    const sp = curve.getPointAt(st);
-    const stg = curve.getTangentAt(st).normalize();
-    const srt = new THREE.Vector3().crossVectors(up, stg).normalize();
-    const boxG = new THREE.Group();
-    boxG.position.set(sp.x + srt.x * slot.lat, sp.y + 0.036, sp.z + srt.z * slot.lat);
-    boxG.rotation.y = Math.atan2(stg.x, stg.z);
+  if (!isWaterTrack) {
+    gridSlotOffsets.forEach((slot) => {
+      const st = THREE.MathUtils.clamp(slot.d / totalLength, 0, 1);
+      const sp = curve.getPointAt(st);
+      const stg = curve.getTangentAt(st).normalize();
+      const srt = new THREE.Vector3().crossVectors(up, stg).normalize();
+      const boxG = new THREE.Group();
+      boxG.position.set(sp.x + srt.x * slot.lat, sp.y + 0.036, sp.z + srt.z * slot.lat);
+      boxG.rotation.y = Math.atan2(stg.x, stg.z);
 
-    const frontBar = new THREE.Mesh(gridFrontGeo, startLineMat);
-    frontBar.position.set(0, 0, isF1 ? 1.9 : 0.85);
-    const halfW = isF1 ? 0.92 : 0.45;
-    const sideL = new THREE.Mesh(gridSideGeo, startLineMat);
-    sideL.position.set(-halfW, 0, isF1 ? 1.2 : 0.52);
-    const sideR = new THREE.Mesh(gridSideGeo, startLineMat);
-    sideR.position.set(halfW, 0, isF1 ? 1.2 : 0.52);
-    boxG.add(frontBar, sideL, sideR);
-    group.add(boxG);
-  });
+      const frontBar = new THREE.Mesh(gridFrontGeo, startLineMat);
+      frontBar.position.set(0, 0, isHighSpeed ? 1.9 : 0.85);
+      const halfW = isHighSpeed ? 0.92 : 0.45;
+      const sideL = new THREE.Mesh(gridSideGeo, startLineMat);
+      sideL.position.set(-halfW, 0, isHighSpeed ? 1.2 : 0.52);
+      const sideR = new THREE.Mesh(gridSideGeo, startLineMat);
+      sideR.position.set(halfW, 0, isHighSpeed ? 1.2 : 0.52);
+      boxG.add(frontBar, sideL, sideR);
+      group.add(boxG);
+    });
+  }
 
   // 2. Distance Marker Arches + Finish Line Arch
   const postMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.65, roughness: 0.3 });
   disposables.push(postMat);
 
-  const markerStep = isF1 ? 500 : 200;
+  const markerStep = isHighSpeed ? 500 : 200;
   for (let dist = markerStep; dist < env.trackLengthMeters - 120; dist += markerStep) {
     const t = dist / env.trackLengthMeters;
     const p = curve.getPointAt(t);
@@ -548,6 +814,16 @@ export function buildTrackAndEnvironment(
     banner.castShadow = true;
 
     arch.add(leftP, rightP, banner);
+    if (isWaterTrack) {
+      const fGeo = new THREE.CylinderGeometry(0.65, 0.7, 0.38, 12);
+      const fMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.38 });
+      const fL = new THREE.Mesh(fGeo, fMat);
+      fL.position.set(-roadHalfWidth - 0.7, 0.14, 0);
+      const fR = new THREE.Mesh(fGeo, fMat);
+      fR.position.set(roadHalfWidth + 0.7, 0.14, 0);
+      arch.add(fL, fR);
+      disposables.push(fGeo, fMat);
+    }
     group.add(arch);
     disposables.push(pGeo, bannerGeo, bannerTex, bannerMat);
   }
@@ -581,7 +857,7 @@ export function buildTrackAndEnvironment(
   finishBanner.position.set(0, 5.4, 0);
   finishBanner.castShadow = true;
 
-  // Checkered road line strip on asphalt
+  // Checkered road line strip (skipped on open ocean water, replaced with orange finish pontoons)
   const stripGeo = new THREE.PlaneGeometry(roadHalfWidth * 2, 1.6);
   stripGeo.rotateX(-Math.PI / 2);
   const stripMat = new THREE.MeshStandardMaterial({
@@ -594,7 +870,19 @@ export function buildTrackAndEnvironment(
   const stripMesh = new THREE.Mesh(stripGeo, stripMat);
   stripMesh.position.set(0, 0.04, 0);
 
-  finishArch.add(lPillar, rPillar, trussTopBar, finishBanner, stripMesh);
+  finishArch.add(lPillar, rPillar, trussTopBar, finishBanner);
+  if (!isWaterTrack) {
+    finishArch.add(stripMesh);
+  } else {
+    const finFloatGeo = new THREE.BoxGeometry(1.75, 0.48, 3.0);
+    const finFloatMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.38 });
+    const ffL = new THREE.Mesh(finFloatGeo, finFloatMat);
+    ffL.position.set(-roadHalfWidth - 0.9, 0.16, 0);
+    const ffR = new THREE.Mesh(finFloatGeo, finFloatMat);
+    ffR.position.set(roadHalfWidth + 0.9, 0.16, 0);
+    finishArch.add(ffL, ffR);
+    disposables.push(finFloatGeo, finFloatMat);
+  }
   group.add(finishArch);
   disposables.push(trussMat, pillarGeo, trussTopBarGeo, finishTex, finishBannerGeo, finishBannerMat, stripGeo, stripMat);
 
@@ -658,10 +946,10 @@ export function buildTrackAndEnvironment(
   }
 
   // 2b. Trackside Fan Zones along the route
-  const fanZoneStep = isF1 ? 260 : 145;
-  for (let zoneDist = isF1 ? 220 : 125; zoneDist < totalLength - 95; zoneDist += fanZoneStep) {
+  const fanZoneStep = isHighSpeed ? 260 : 145;
+  for (let zoneDist = isHighSpeed ? 220 : 125; zoneDist < totalLength - 95; zoneDist += fanZoneStep) {
     const side = Math.round(zoneDist / fanZoneStep) % 2 === 0 ? 1 : -1;
-    const clusterSize = isF1 ? 24 : 18;
+    const clusterSize = isHighSpeed ? 24 : 18;
     for (let j = 0; j < clusterSize; j++) {
       const row = j % 2;
       const dist = zoneDist + Math.floor(j / 2) * 2.35 + (Math.random() - 0.5) * 0.6;
@@ -674,7 +962,7 @@ export function buildTrackAndEnvironment(
       pushFan(p.x + rt.x * lateral, p.y - 0.05, p.z + rt.z * lateral, yaw, dist, true);
     }
 
-    // Trackside crowd barriers in front of the fan zone
+    // Trackside crowd barriers / floating spectator decks in front of the fan zone
     for (let b = 0; b < 3; b++) {
       const bDist = zoneDist + 3 + b * 8.5;
       const t = THREE.MathUtils.clamp(bDist / totalLength, 0, 1);
@@ -692,7 +980,7 @@ export function buildTrackAndEnvironment(
   }
 
   // 2c. Extra Stadium Grandstand Spectators (for stadium course)
-  if (env.id === 'stadium') {
+  if (!isWaterTrack && env.id === 'stadium') {
     const standFans = isF1 ? 220 : 120;
     for (let i = 0; i < standFans; i++) {
       const t = (i + 0.3) / standFans;
@@ -821,32 +1109,54 @@ export function buildTrackAndEnvironment(
     disposables.push(fPoleGeo, fPoleMat, fClothGeo, fClothMat);
   }
 
-  // Crowd Safety Barriers along Fan Zones
+  // Crowd Safety Barriers (or Floating Spectator Pontoon Decks in Ocean Mode)
   if (barrierPositions.length > 0) {
-    const cBarGeo = new THREE.BoxGeometry(0.14, 0.92, 6.2);
-    const cBarMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.45,
-      metalness: 0.35,
-    });
-    const cBars = new THREE.InstancedMesh(cBarGeo, cBarMat, barrierPositions.length);
-    cBars.castShadow = true;
-    cBars.receiveShadow = true;
-    for (let i = 0; i < barrierPositions.length; i++) {
-      const bp = barrierPositions[i];
-      dummy.position.set(bp.x, bp.y, bp.z);
-      dummy.rotation.set(0, bp.yaw - Math.PI / 2, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      cBars.setMatrixAt(i, dummy.matrix);
-      color.set(i % 2 === 0 ? clubColors?.primary ?? '#0ea5e9' : '#f8fafc');
-      cBars.setColorAt(i, color);
+    if (isWaterTrack) {
+      const deckGeo = new THREE.BoxGeometry(3.8, 0.32, 8.6);
+      const deckMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.78 });
+      const decks = new THREE.InstancedMesh(deckGeo, deckMat, barrierPositions.length);
+      decks.receiveShadow = true;
+      for (let i = 0; i < barrierPositions.length; i++) {
+        const bp = barrierPositions[i];
+        // Center floating dock slightly outward under the fan rows
+        const outX = Math.cos(bp.yaw - Math.PI / 2);
+        const outZ = -Math.sin(bp.yaw - Math.PI / 2);
+        dummy.position.set(bp.x + outX * 1.4, bp.y - 0.44, bp.z + outZ * 1.4);
+        dummy.rotation.set(0, bp.yaw - Math.PI / 2, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        decks.setMatrixAt(i, dummy.matrix);
+      }
+      decks.instanceMatrix.needsUpdate = true;
+      decks.computeBoundingSphere();
+      group.add(decks);
+      disposables.push(deckGeo, deckMat);
+    } else {
+      const cBarGeo = new THREE.BoxGeometry(0.14, 0.92, 6.2);
+      const cBarMat = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.45,
+        metalness: 0.35,
+      });
+      const cBars = new THREE.InstancedMesh(cBarGeo, cBarMat, barrierPositions.length);
+      cBars.castShadow = true;
+      cBars.receiveShadow = true;
+      for (let i = 0; i < barrierPositions.length; i++) {
+        const bp = barrierPositions[i];
+        dummy.position.set(bp.x, bp.y, bp.z);
+        dummy.rotation.set(0, bp.yaw - Math.PI / 2, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cBars.setMatrixAt(i, dummy.matrix);
+        color.set(i % 2 === 0 ? clubColors?.primary ?? '#0ea5e9' : '#f8fafc');
+        cBars.setColorAt(i, color);
+      }
+      cBars.instanceMatrix.needsUpdate = true;
+      if (cBars.instanceColor) cBars.instanceColor.needsUpdate = true;
+      cBars.computeBoundingSphere();
+      group.add(cBars);
+      disposables.push(cBarGeo, cBarMat);
     }
-    cBars.instanceMatrix.needsUpdate = true;
-    if (cBars.instanceColor) cBars.instanceColor.needsUpdate = true;
-    cBars.computeBoundingSphere();
-    group.add(cBars);
-    disposables.push(cBarGeo, cBarMat);
   }
 
   // 2e. CaseOh VIP Superfans (composite 11-part 3D character at Start Grid, Mid-Course Fan Zone & Finish Line)
@@ -1026,6 +1336,15 @@ export function buildTrackAndEnvironment(
     tag.scale.set(1.42, 0.37, 1);
     bodyGroup.add(tag);
 
+    if (isWaterTrack) {
+      const raftGeo = new THREE.BoxGeometry(2.6, 0.24, 2.6);
+      const raftMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.8 });
+      const raft = new THREE.Mesh(raftGeo, raftMat);
+      raft.position.set(0, -0.06, 0);
+      root.add(raft);
+      disposables.push(raftGeo, raftMat);
+    }
+
     group.add(root);
     caseOhSpots.push({
       root,
@@ -1038,7 +1357,7 @@ export function buildTrackAndEnvironment(
     });
   };
 
-  buildCaseOhAt(isF1 ? 18 : 11, 1, 0);
+  buildCaseOhAt(isHighSpeed ? 18 : 11, 1, 0);
   buildCaseOhAt(totalLength * 0.5, -1, 1.7);
   buildCaseOhAt(totalLength * finishT - 4, 1, 3.1);
 
@@ -1318,7 +1637,177 @@ export function buildTrackAndEnvironment(
     }
   };
 
-  if (env.id === 'city') {
+  if (isWaterTrack) {
+    // Open Ocean Scenery: Tropical Volcanic Islands + Palm Groves + Coastal Lighthouses + Anchored Spectator Yachts
+    const islandCount = isHighSpeed ? 52 : 28;
+    const sandGeo = new THREE.CylinderGeometry(16, 22, 2.6, 12);
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.82 });
+    const peakGeo = new THREE.ConeGeometry(13.5, 22, 8);
+    const peakMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.78, flatShading: true });
+    const palmTGeo = new THREE.CylinderGeometry(0.22, 0.34, 6.2, 7);
+    const palmTMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+    const palmCGeo = new THREE.ConeGeometry(2.6, 1.35, 6);
+    const palmCMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.72 });
+
+    const sands = new THREE.InstancedMesh(sandGeo, sandMat, islandCount);
+    const peaks = new THREE.InstancedMesh(peakGeo, peakMat, islandCount);
+    const palmTs = new THREE.InstancedMesh(palmTGeo, palmTMat, islandCount * 2);
+    const palmCs = new THREE.InstancedMesh(palmCGeo, palmCMat, islandCount * 2);
+
+    for (let i = 0; i < islandCount; i++) {
+      const t = (i + 0.35) / islandCount;
+      const p = curve.getPointAt(t);
+      const tg = curve.getTangentAt(t).normalize();
+      const rt = new THREE.Vector3().crossVectors(up, tg).normalize();
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = roadHalfWidth + 46 + (i % 4) * 26;
+      const sc = 0.85 + (i % 5) * 0.25;
+      const ix = p.x + rt.x * side * dist;
+      const iz = p.z + rt.z * side * dist;
+
+      dummy.position.set(ix, 0.7, iz);
+      dummy.rotation.set(0, i * 1.1, 0);
+      dummy.scale.set(sc, 1, sc);
+      dummy.updateMatrix();
+      sands.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(ix, 11.2 * sc, iz);
+      dummy.rotation.set(0, i * 0.7, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      peaks.setMatrixAt(i, dummy.matrix);
+
+      color.setHSL(0.36 + (i % 3) * 0.03, 0.62, 0.32 + (i % 4) * 0.05);
+      peaks.setColorAt(i, color);
+
+      [-1, 1].forEach((pSide, pIdx) => {
+        const px = ix + pSide * 9.5 * sc;
+        const pz = iz + (pIdx === 0 ? 4 : -4) * sc;
+        dummy.position.set(px, 3.6, pz);
+        dummy.rotation.set(0.14 * pSide, i + pIdx, -0.14 * pSide);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        palmTs.setMatrixAt(i * 2 + pIdx, dummy.matrix);
+
+        dummy.position.set(px - 0.6 * pSide, 6.8, pz);
+        dummy.rotation.set(0, i, Math.PI);
+        dummy.updateMatrix();
+        palmCs.setMatrixAt(i * 2 + pIdx, dummy.matrix);
+      });
+    }
+    sands.instanceMatrix.needsUpdate = true;
+    peaks.instanceMatrix.needsUpdate = true;
+    palmTs.instanceMatrix.needsUpdate = true;
+    palmCs.instanceMatrix.needsUpdate = true;
+    if (peaks.instanceColor) peaks.instanceColor.needsUpdate = true;
+    sands.computeBoundingSphere();
+    peaks.computeBoundingSphere();
+    palmTs.computeBoundingSphere();
+    palmCs.computeBoundingSphere();
+    group.add(sands, peaks, palmTs, palmCs);
+    disposables.push(sandGeo, sandMat, peakGeo, peakMat, palmTGeo, palmTMat, palmCGeo, palmCMat);
+
+    // Coastal Lighthouses on rocky shoals
+    const lhCount = isHighSpeed ? 24 : 12;
+    const lhRockGeo = new THREE.DodecahedronGeometry(4.2, 0);
+    const lhRockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88, flatShading: true });
+    const lhTowerGeo = new THREE.CylinderGeometry(1.1, 1.85, 14, 12);
+    const lhTowerMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const lhStripeGeo = new THREE.CylinderGeometry(1.38, 1.65, 4.4, 12);
+    const lhStripeMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
+    const lhBeaconGeo = new THREE.CylinderGeometry(1.05, 1.05, 1.8, 10);
+    const lhBeaconMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+    const lhRocks = new THREE.InstancedMesh(lhRockGeo, lhRockMat, lhCount);
+    const lhTowers = new THREE.InstancedMesh(lhTowerGeo, lhTowerMat, lhCount);
+    const lhStripes = new THREE.InstancedMesh(lhStripeGeo, lhStripeMat, lhCount);
+    const lhBeacons = new THREE.InstancedMesh(lhBeaconGeo, lhBeaconMat, lhCount);
+
+    for (let i = 0; i < lhCount; i++) {
+      const t = (i + 0.5) / lhCount;
+      const p = curve.getPointAt(t);
+      const tg = curve.getTangentAt(t).normalize();
+      const rt = new THREE.Vector3().crossVectors(up, tg).normalize();
+      const side = i % 2 === 0 ? -1 : 1;
+      const dist = roadHalfWidth + 16 + (i % 3) * 7;
+      const lx = p.x + rt.x * side * dist;
+      const lz = p.z + rt.z * side * dist;
+
+      dummy.position.set(lx, 0.8, lz);
+      dummy.rotation.set(0, i, 0);
+      dummy.scale.set(1.1, 0.65, 1.1);
+      dummy.updateMatrix();
+      lhRocks.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(lx, 8.2, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      lhTowers.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(lx, 8.4, lz);
+      dummy.updateMatrix();
+      lhStripes.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(lx, 15.8, lz);
+      dummy.updateMatrix();
+      lhBeacons.setMatrixAt(i, dummy.matrix);
+    }
+    lhRocks.instanceMatrix.needsUpdate = true;
+    lhTowers.instanceMatrix.needsUpdate = true;
+    lhStripes.instanceMatrix.needsUpdate = true;
+    lhBeacons.instanceMatrix.needsUpdate = true;
+    lhRocks.computeBoundingSphere();
+    lhTowers.computeBoundingSphere();
+    lhStripes.computeBoundingSphere();
+    lhBeacons.computeBoundingSphere();
+    group.add(lhRocks, lhTowers, lhStripes, lhBeacons);
+    disposables.push(lhRockGeo, lhRockMat, lhTowerGeo, lhTowerMat, lhStripeGeo, lhStripeMat, lhBeaconGeo, lhBeaconMat);
+
+    // Anchored Spectator Yachts & Regatta Cruisers watching from outside the buoy line
+    const yachtCount = isHighSpeed ? 64 : 34;
+    const yHullGeo = new THREE.BoxGeometry(2.8, 1.1, 7.6);
+    const yHullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
+    const yCabinGeo = new THREE.BoxGeometry(2.0, 1.15, 3.8);
+    const yCabinMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.35 });
+    applyFloatingBobShader(yHullMat, waveTimeUniform, oceanWaveScale, 'ocean-yacht-hull-v1');
+    applyFloatingBobShader(yCabinMat, waveTimeUniform, oceanWaveScale, 'ocean-yacht-cabin-v1');
+    const yHulls = new THREE.InstancedMesh(yHullGeo, yHullMat, yachtCount);
+    const yCabins = new THREE.InstancedMesh(yCabinGeo, yCabinMat, yachtCount);
+    yHulls.castShadow = true;
+
+    for (let i = 0; i < yachtCount; i++) {
+      const t = (i + 0.25) / yachtCount;
+      const p = curve.getPointAt(t);
+      const tg = curve.getTangentAt(t).normalize();
+      const rt = new THREE.Vector3().crossVectors(up, tg).normalize();
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = roadHalfWidth + 8.5 + (i % 3) * 5.2;
+      const yaw = Math.atan2(tg.x, tg.z) + (i % 2 === 0 ? 0.18 : -0.18);
+      const yx = p.x + rt.x * side * dist;
+      const yz = p.z + rt.z * side * dist;
+
+      dummy.position.set(yx, 0.35, yz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      yHulls.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(yx, 1.3, yz);
+      dummy.updateMatrix();
+      yCabins.setMatrixAt(i, dummy.matrix);
+
+      color.setHex(i % 3 === 0 ? 0x0284c7 : i % 3 === 1 ? 0x10b981 : 0xf59e0b);
+      yCabins.setColorAt(i, color);
+    }
+    yHulls.instanceMatrix.needsUpdate = true;
+    yCabins.instanceMatrix.needsUpdate = true;
+    if (yCabins.instanceColor) yCabins.instanceColor.needsUpdate = true;
+    yHulls.computeBoundingSphere();
+    yCabins.computeBoundingSphere();
+    group.add(yHulls, yCabins);
+    disposables.push(yHullGeo, yHullMat, yCabinGeo, yCabinMat);
+  } else if (env.id === 'city') {
     // Urban buildings on both sides + streetlamps + boulevard trees
     const bCount = isF1 ? 156 : 84;
     const bGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -1662,14 +2151,16 @@ export function buildTrackAndEnvironment(
     group.add(cTrunks, cArms);
     disposables.push(cactusMat, cTrunkGeo, cArmGeo);
   } else if (env.id === 'coastal') {
-    // Clean bright arcade ocean water strip along the right coastal side
-    const oceanGeo = new THREE.PlaneGeometry(380, totalLength + 700);
+    // Bright arcade ocean water strip along the right coastal side with live 3D waves
+    const oceanGeo = new THREE.PlaneGeometry(380, totalLength + 700, 48, 220);
     oceanGeo.rotateX(-Math.PI / 2);
     const oceanMat = new THREE.MeshStandardMaterial({
       color: 0x0ea5e9,
-      roughness: 0.25,
-      metalness: 0.1,
+      roughness: 0.2,
+      metalness: 0.16,
+      envMapIntensity: 0.9,
     });
+    applyOceanWaveShader(oceanMat, waveTimeUniform, oceanWaveScale, 0x0369a1, 0x38bdf8, 'coastal-ocean-wave-v1');
     const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
     oceanMesh.position.set(200, -4.5, totalLength * 0.5);
     group.add(oceanMesh);
@@ -1802,14 +2293,16 @@ export function buildTrackAndEnvironment(
     group.add(sTrunks, sLowers, sSnows);
     disposables.push(sTrunkGeo, sTrunkMat, sLowerGeo, sLowerMat, sSnowGeo, sSnowMat);
   } else if (env.id === 'night') {
-    // Bright arcade harbor bay water on the right
-    const bayGeo = new THREE.PlaneGeometry(380, totalLength + 700);
+    // Bright arcade harbor bay water on the right with subtle rolling bay swells
+    const bayGeo = new THREE.PlaneGeometry(380, totalLength + 700, 40, 180);
     bayGeo.rotateX(-Math.PI / 2);
     const bayMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a8a,
-      roughness: 0.22,
-      metalness: 0.22,
+      roughness: 0.18,
+      metalness: 0.25,
+      envMapIntensity: 0.95,
     });
+    applyOceanWaveShader(bayMat, waveTimeUniform, oceanWaveScale, 0x0f172a, 0x0284c7, 'night-bay-wave-v1');
     const bayMesh = new THREE.Mesh(bayGeo, bayMat);
     bayMesh.position.set(200, -0.6, totalLength * 0.5);
     group.add(bayMesh);
@@ -1965,27 +2458,43 @@ export function buildTrackAndEnvironment(
   const createObstacleMesh = (type: TrackObstacleType): THREE.Group => {
     const g = new THREE.Group();
     if (type === 'cone') {
-      [-0.52, 0.52].forEach((xOff) => {
-        const base = new THREE.Mesh(coneBaseGeo, darkRubberMat);
-        base.position.set(xOff, 0.03, 0);
-        base.castShadow = true;
-        const body = new THREE.Mesh(coneBodyGeo, coneOrangeMat);
-        body.position.set(xOff, 0.39, 0);
-        body.castShadow = true;
-        const stripe = new THREE.Mesh(coneStripeGeo, coneWhiteMat);
-        stripe.position.set(xOff, 0.4, 0);
-        g.add(base, body, stripe);
-      });
+      if (isWaterTrack) {
+        // Floating Orange & White Harbor Navigation Buoys
+        [-0.55, 0.55].forEach((xOff) => {
+          const collar = new THREE.Mesh(coneBaseGeo, coneWhiteMat);
+          collar.scale.set(1.45, 2.2, 1.45);
+          collar.position.set(xOff, 0.08, 0);
+          const tower = new THREE.Mesh(coneBodyGeo, coneOrangeMat);
+          tower.scale.set(1.15, 1.25, 1.15);
+          tower.position.set(xOff, 0.48, 0);
+          tower.castShadow = true;
+          const stripe = new THREE.Mesh(coneStripeGeo, barrierAmberMat);
+          stripe.position.set(xOff, 0.54, 0);
+          g.add(collar, tower, stripe);
+        });
+      } else {
+        [-0.52, 0.52].forEach((xOff) => {
+          const base = new THREE.Mesh(coneBaseGeo, darkRubberMat);
+          base.position.set(xOff, 0.03, 0);
+          base.castShadow = true;
+          const body = new THREE.Mesh(coneBodyGeo, coneOrangeMat);
+          body.position.set(xOff, 0.39, 0);
+          body.castShadow = true;
+          const stripe = new THREE.Mesh(coneStripeGeo, coneWhiteMat);
+          stripe.position.set(xOff, 0.4, 0);
+          g.add(base, body, stripe);
+        });
+      }
     } else if (type === 'barrier') {
       [-0.95, 0.95].forEach((xOff) => {
-        const leg = new THREE.Mesh(barrierLegGeo, darkRubberMat);
+        const leg = new THREE.Mesh(barrierLegGeo, isWaterTrack ? barrierRedMat : darkRubberMat);
         leg.position.set(xOff, 0.48, 0);
         leg.castShadow = true;
         const beacon = new THREE.Mesh(barrierBeaconGeo, barrierAmberMat);
         beacon.position.set(xOff, 1.04, 0);
         g.add(leg, beacon);
       });
-      const board = new THREE.Mesh(barrierBoardGeo, coneWhiteMat);
+      const board = new THREE.Mesh(barrierBoardGeo, isWaterTrack ? rampDeckMat : coneWhiteMat);
       board.position.set(0, 0.72, 0);
       board.castShadow = true;
       g.add(board);
@@ -1998,7 +2507,7 @@ export function buildTrackAndEnvironment(
       const pool = new THREE.Mesh(puddlePoolGeo, puddleWaterMat);
       pool.position.set(0, 0.035, 0);
       pool.scale.set(1.1, 1, 1.45);
-      const rim = new THREE.Mesh(puddleRimGeo, darkRubberMat);
+      const rim = new THREE.Mesh(puddleRimGeo, isWaterTrack ? coneWhiteMat : darkRubberMat);
       rim.position.set(0, 0.032, 0);
       rim.scale.set(1.1, 1, 1.45);
       g.add(pool, rim);
@@ -2036,7 +2545,7 @@ export function buildTrackAndEnvironment(
       deck.castShadow = true;
       deck.receiveShadow = true;
       [-0.98, 0.98].forEach((rx) => {
-        const rail = new THREE.Mesh(rampRailGeo, darkRubberMat);
+        const rail = new THREE.Mesh(rampRailGeo, isWaterTrack ? coneOrangeMat : darkRubberMat);
         rail.position.set(rx, 0.34, 0);
         rail.rotation.x = -0.18;
         g.add(rail);
@@ -2058,17 +2567,18 @@ export function buildTrackAndEnvironment(
     stadium: ['cone', 'barrier', 'ramp', 'cone', 'puddle', 'barrier'],
     desert: ['rock', 'ramp', 'barrier', 'cone', 'rock', 'puddle'],
     coastal: ['puddle', 'cone', 'ramp', 'barrier', 'rock', 'puddle'],
+    ocean: ['cone', 'barrier', 'puddle', 'ramp', 'rock', 'log'],
     snow: ['puddle', 'rock', 'barrier', 'ramp', 'cone', 'rock'],
     night: ['cone', 'barrier', 'puddle', 'ramp', 'barrier', 'cone'],
   };
-  const pool = envPools[env.id];
-  const laneOffsets = isF1
+  const pool = isWaterTrack ? envPools.ocean : envPools[env.id];
+  const laneOffsets = isHighSpeed
     ? [-6.6, 0.0, 6.6, -3.5, 3.5, -5.8, 5.8]
     : [-2.9, 0.0, 2.9, -1.6, 1.6, -2.7, 2.7];
 
   let obsId = 0;
-  const obsSpacing = isF1 ? 68 : 42;
-  for (let dist = isF1 ? 110 : 72; dist < totalLength - 65; dist += obsSpacing) {
+  const obsSpacing = isHighSpeed ? 68 : 42;
+  for (let dist = isHighSpeed ? 110 : 72; dist < totalLength - 65; dist += obsSpacing) {
     const idx = obsId++;
     const type = pool[idx % pool.length];
     const lat = laneOffsets[(idx * 3 + env.id.length) % laneOffsets.length];
@@ -2148,8 +2658,8 @@ export function buildTrackAndEnvironment(
     }
   }
 
-  // Reflective roadside highway guideposts along outdoor routes
-  if (env.id !== 'stadium') {
+  // Reflective roadside highway guideposts along outdoor land routes
+  if (!isWaterTrack && env.id !== 'stadium') {
     const postCount = isF1 ? 180 : 96;
     const gPostGeo = new THREE.BoxGeometry(0.11, 0.85, 0.11);
     const gPostMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 });
@@ -2191,6 +2701,141 @@ export function buildTrackAndEnvironment(
     disposables.push(gPostGeo, gPostMat, gRefGeo, gRefMat);
   }
 
+  // 5. Rolling 3D Ocean Swell Wave Crests flanking the open ocean & coastal bay
+  interface RollingWaveCrest {
+    originX: number;
+    originY: number;
+    originZ: number;
+    dirX: number;
+    dirZ: number;
+    yaw: number;
+    widthScale: number;
+    heightScale: number;
+    travelSpan: number;
+    speed: number;
+    phase: number;
+  }
+  const rollingWaves: RollingWaveCrest[] = [];
+  let waveBodiesInst: THREE.InstancedMesh | null = null;
+  let waveFoamsInst: THREE.InstancedMesh | null = null;
+
+  if (isWaterTrack || env.id === 'coastal') {
+    const waveProfile = new THREE.Shape();
+    waveProfile.moveTo(-3.4, -0.2);
+    waveProfile.quadraticCurveTo(-1.1, 0.45, 0.25, 1.38);
+    waveProfile.quadraticCurveTo(0.85, 1.52, 1.08, 1.05);
+    waveProfile.quadraticCurveTo(0.72, 0.62, 1.48, -0.2);
+    waveProfile.closePath();
+
+    const waveBodyGeo = new THREE.ExtrudeGeometry(waveProfile, {
+      depth: 11.5,
+      bevelEnabled: true,
+      bevelThickness: 0.35,
+      bevelSize: 0.2,
+      bevelSegments: 2,
+      curveSegments: 10,
+    });
+    waveBodyGeo.translate(0, 0, -5.75);
+    waveBodyGeo.rotateY(-Math.PI / 2);
+
+    const waveBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x06b6d4,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.28,
+      roughness: 0.18,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 0.9,
+    });
+
+    const waveFoamGeo = new THREE.CylinderGeometry(0.32, 0.4, 11.6, 10);
+    waveFoamGeo.rotateZ(Math.PI / 2);
+    const waveFoamMat = new THREE.MeshStandardMaterial({
+      color: 0xf0f9ff,
+      emissive: 0xe0f2fe,
+      emissiveIntensity: 0.26,
+      roughness: 0.55,
+      transparent: true,
+      opacity: 0.94,
+    });
+
+    const waveCount = isWaterTrack ? (isHighSpeed ? 72 : 42) : 28;
+    waveBodiesInst = new THREE.InstancedMesh(waveBodyGeo, waveBodyMat, waveCount);
+    waveFoamsInst = new THREE.InstancedMesh(waveFoamGeo, waveFoamMat, waveCount);
+
+    for (let i = 0; i < waveCount; i++) {
+      // Ensure early showcase waves near start + even coverage along the whole course
+      const t = i < 6 ? (i * 0.008 + 0.002) : (i - 5) / Math.max(1, waveCount - 5);
+      curve.getPointAt(Math.min(0.99, t), pos);
+      curve.getTangentAt(Math.min(0.99, t), tan).normalize();
+      right.crossVectors(up, tan).normalize();
+
+      const side = env.id === 'coastal' ? 1 : i % 2 === 0 ? 1 : -1;
+      const distOut =
+        env.id === 'coastal'
+          ? roadHalfWidth + 46 + (i % 4) * 18
+          : roadHalfWidth + 19 + (i % 5) * 10.5;
+      const waveOriginY = env.id === 'coastal' ? -4.55 : -0.16;
+      const inwardX = -right.x * side;
+      const inwardZ = -right.z * side;
+
+      rollingWaves.push({
+        originX: pos.x + right.x * side * distOut,
+        originY: waveOriginY,
+        originZ: pos.z + right.z * side * distOut,
+        dirX: inwardX,
+        dirZ: inwardZ,
+        yaw: Math.atan2(inwardX, inwardZ),
+        widthScale: 0.85 + (i % 4) * 0.24,
+        heightScale: 0.8 + (i % 3) * 0.26,
+        travelSpan: env.id === 'coastal' ? 24 : 13,
+        speed: 0.26 + (i % 5) * 0.04,
+        phase: (i * 0.37) % 1,
+      });
+    }
+
+    group.add(waveBodiesInst, waveFoamsInst);
+    disposables.push(waveBodyGeo, waveBodyMat, waveFoamGeo, waveFoamMat);
+  }
+
+  const updateRollingWaves = (timeSec: number) => {
+    if (!waveBodiesInst || !waveFoamsInst) return;
+    for (let i = 0; i < rollingWaves.length; i++) {
+      const rw = rollingWaves[i];
+      const cycle = (timeSec * rw.speed + rw.phase) % 1;
+      const lift = Math.sin(cycle * Math.PI);
+      const travel = (cycle - 0.5) * rw.travelSpan;
+      const wx = rw.originX + rw.dirX * travel;
+      const wz = rw.originZ + rw.dirZ * travel;
+      const wy =
+        rw.originY +
+        sampleOceanWaveHeight(wx, wz, timeSec, oceanWaveScale) * 0.55 -
+        (1 - lift) * 0.45;
+      const scY = Math.max(0.08, lift * rw.heightScale);
+
+      dummy.position.set(wx, wy, wz);
+      dummy.rotation.set(0, rw.yaw, 0);
+      dummy.scale.set(rw.widthScale, scY, 0.9 + lift * 0.35);
+      dummy.updateMatrix();
+      waveBodiesInst.setMatrixAt(i, dummy.matrix);
+
+      const foamForward = 0.65 * (0.9 + lift * 0.35);
+      dummy.position.set(
+        wx + Math.sin(rw.yaw) * foamForward,
+        wy + 1.3 * scY,
+        wz + Math.cos(rw.yaw) * foamForward
+      );
+      dummy.scale.set(rw.widthScale * 0.98, 0.5 + lift * 0.75, 0.5 + lift * 0.65);
+      dummy.updateMatrix();
+      waveFoamsInst.setMatrixAt(i, dummy.matrix);
+    }
+    waveBodiesInst.instanceMatrix.needsUpdate = true;
+    waveFoamsInst.instanceMatrix.needsUpdate = true;
+    waveBodiesInst.computeBoundingSphere();
+    waveFoamsInst.computeBoundingSphere();
+  };
+  updateRollingWaves(0);
+
   return {
     group,
     skyDome,
@@ -2213,8 +2858,37 @@ export function buildTrackAndEnvironment(
         startLightMats[i].emissiveIntensity = isLit ? 3.8 : 0.08;
       }
     },
-    updateEnvironment(_dt: number) {
-      // Stylized clean water uses static arcade material without capillary wave scrolling
+    updateEnvironment(dt: number) {
+      if (oceanWaveScale <= 0) return;
+      waveTimeUniform.value += dt;
+      const waveT = waveTimeUniform.value;
+
+      if (isWaterTrack) {
+        surfaceTex.offset.y = (surfaceTex.offset.y - dt * 0.16) % 1;
+        groundTex.offset.y = (groundTex.offset.y - dt * 0.045) % 1;
+
+        for (let i = 0; i < obstacles.length; i++) {
+          const o = obstacles[i];
+          if (o.hit || o.type === 'rock') continue;
+          const wy = sampleOceanWaveHeight(o.basePos.x, o.basePos.z, waveT, oceanWaveScale);
+          o.mesh.position.y = o.basePos.y + wy;
+          if (o.type === 'cone' || o.type === 'barrier' || o.type === 'log') {
+            o.mesh.rotation.z = Math.sin(waveT * 2.6 + o.id) * 0.05;
+          }
+        }
+      }
+
+      updateRollingWaves(waveT);
+    },
+    sampleWaveAt(x: number, z: number, outGrad?: { dx: number; dz: number }) {
+      if (oceanWaveScale <= 0) {
+        if (outGrad) {
+          outGrad.dx = 0;
+          outGrad.dz = 0;
+        }
+        return 0;
+      }
+      return sampleOceanWaveHeight(x, z, waveTimeUniform.value, oceanWaveScale, outGrad);
     },
     updateFans(elapsedSeconds: number, playerDistanceMeters: number, player2DistanceMeters?: number) {
       updateFans(elapsedSeconds, playerDistanceMeters, false, player2DistanceMeters);
