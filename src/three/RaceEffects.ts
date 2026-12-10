@@ -109,6 +109,10 @@ export class RaceEffects {
 
   private ambientMesh: THREE.InstancedMesh;
   private ambients: AmbientMote[] = [];
+
+  private rainMesh: THREE.InstancedMesh;
+  private raindrops: { x: number; y: number; z: number; speed: number; len: number }[] = [];
+
   private envId: EnvironmentId = 'city';
 
   private disposables: { dispose: () => void }[] = [];
@@ -299,6 +303,30 @@ export class RaceEffects {
     this.group.add(this.ambientMesh);
     this.disposables.push(ambientGeo, ambientMat);
 
+    // 6. Slanted High-Speed 3D Rain Streaks (active in 'storm' environment)
+    const rainCount = 260;
+    const rainGeo = new THREE.BoxGeometry(0.022, 0.95, 0.022);
+    const rainMat = new THREE.MeshBasicMaterial({
+      color: 0xcfe8ff,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    this.rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, rainCount);
+    this.rainMesh.frustumCulled = false;
+    this.rainMesh.visible = false;
+    for (let i = 0; i < rainCount; i++) {
+      this.raindrops.push({
+        x: (Math.random() - 0.5) * 32,
+        y: Math.random() * 14,
+        z: (Math.random() - 0.5) * 38,
+        speed: 22 + Math.random() * 10,
+        len: 0.75 + Math.random() * 0.75,
+      });
+    }
+    this.group.add(this.rainMesh);
+    this.disposables.push(rainGeo, rainMat);
+
     this.setEnvironment(initialEnvId);
   }
 
@@ -312,15 +340,18 @@ export class RaceEffects {
 
   public setEnvironment(envId: EnvironmentId): void {
     this.envId = envId;
+    this.rainMesh.visible = envId === 'storm';
     const mat = this.ambientMesh.material as THREE.MeshBasicMaterial;
     mat.opacity =
       envId === 'snow'
         ? 0.82
-        : envId === 'night'
-          ? 0.72
-          : envId === 'desert'
-            ? 0.45
-            : 0.36;
+        : envId === 'storm'
+          ? 0.42
+          : envId === 'night'
+            ? 0.72
+            : envId === 'desert'
+              ? 0.45
+              : 0.36;
 
     for (let i = 0; i < this.ambients.length; i++) {
       const m = this.ambients[i];
@@ -328,6 +359,10 @@ export class RaceEffects {
         _color.setHex(i % 3 === 0 ? 0xe0f2fe : 0xffffff);
         m.vy = -1.6 - Math.random() * 1.4;
         m.scale = 0.75 + Math.random() * 0.95;
+      } else if (envId === 'storm') {
+        _color.setHex(i % 2 === 0 ? 0x93c5fd : 0xe0f2fe);
+        m.vy = -2.8 - Math.random() * 2.2;
+        m.scale = 0.4 + Math.random() * 0.45;
       } else if (envId === 'night') {
         _color.setHex(i % 3 === 0 ? 0x38bdf8 : i % 3 === 1 ? 0xf43f5e : 0xfbbf24);
         m.vy = 0.25 + Math.random() * 0.65;
@@ -873,6 +908,26 @@ export class RaceEffects {
       this.ambientMesh.setMatrixAt(i, _dummy.matrix);
     }
     this.ambientMesh.instanceMatrix.needsUpdate = true;
+
+    // Update 3D Falling Rain Streaks when Midnight Storm is active
+    if (this.rainMesh.visible) {
+      for (let i = 0; i < this.raindrops.length; i++) {
+        const rd = this.raindrops[i];
+        rd.y -= rd.speed * dt;
+        rd.x -= 2.8 * dt;
+        if (rd.y < -0.5) {
+          rd.y += 14.5;
+          rd.x = (Math.random() - 0.5) * 32;
+          rd.z = (Math.random() - 0.5) * 38;
+        }
+        _dummy.position.set(anchorX + rd.x, anchorY + rd.y, anchorZ + rd.z);
+        _dummy.rotation.set(0.08, 0, -0.13);
+        _dummy.scale.set(1, rd.len, 1);
+        _dummy.updateMatrix();
+        this.rainMesh.setMatrixAt(i, _dummy.matrix);
+      }
+      this.rainMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public dispose(): void {

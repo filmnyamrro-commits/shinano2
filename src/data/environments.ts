@@ -217,6 +217,25 @@ export const ENVIRONMENTS: EnvironmentConfig[] = [
     roadDifficulty: 'Choppy',
     accentHex: '#06b6d4',
   },
+  {
+    id: 'storm',
+    name: 'Midnight Storm',
+    subtitle: 'Thunder & Downpour Night',
+    description:
+      'Rain-drenched midnight circuit sliced by jagged lightning bolts, dark storm clouds, wet road reflections, and rolling thunder.',
+    trackLengthMeters: 1320,
+    timeLimitSeconds: 145,
+    skyColor: '#08101e',
+    fogColor: '#121f36',
+    fogDensity: 0.0036,
+    sunColor: '#9fb8e6',
+    sunIntensity: 0.92,
+    hemiSkyColor: '#364d75',
+    hemiGroundColor: '#141e2e',
+    elevationGain: '+38 m',
+    roadDifficulty: 'Technical',
+    accentHex: '#38bdf8',
+  },
 ];
 
 export const ENVIRONMENT_MAP: Record<EnvironmentConfig['id'], EnvironmentConfig> = {
@@ -230,4 +249,5 @@ export const ENVIRONMENT_MAP: Record<EnvironmentConfig['id'], EnvironmentConfig>
   snow: ENVIRONMENTS[7],
   night: ENVIRONMENTS[8],
   ocean: ENVIRONMENTS[9],
+  storm: ENVIRONMENTS[10],
 };

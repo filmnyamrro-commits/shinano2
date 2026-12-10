@@ -24,6 +24,7 @@ const ENV_POOLS: Record<EnvironmentConfig['id'], TrackObstacleType[]> = {
   ocean: ['cone', 'barrier', 'puddle', 'ramp', 'rock', 'log'],
   snow: ['puddle', 'rock', 'barrier', 'ramp', 'cone', 'rock'],
   night: ['cone', 'barrier', 'puddle', 'ramp', 'barrier', 'cone'],
+  storm: ['puddle', 'cone', 'barrier', 'ramp', 'puddle', 'rock'],
 };
 
 const OBSTACLE_DIMS: Record<TrackObstacleType, { hw: number; hl: number; ch: number }> = {
@@ -94,6 +95,12 @@ export function generateTrackControlPoints(
     } else if (env.id === 'night') {
       x = Math.sin(u * Math.PI * 3.8 * waveCycles) * 28 * (isF1 ? 1.08 : 1.0) - (isF1 ? 10 : 0);
       y = Math.max(0, Math.sin(u * Math.PI * 2.0 * waveCycles) * 4.2 + u * (isF1 ? 9 : 5.5));
+    } else if (env.id === 'storm') {
+      x =
+        (Math.sin(u * Math.PI * 4.2 * waveCycles) * 31 +
+          Math.cos(u * Math.PI * 2.1 * waveCycles) * 11) *
+        latScale;
+      y = Math.max(0, Math.sin(u * Math.PI * 3.2 * waveCycles) * 4.6 + u * (isF1 ? 14 : 9));
     } else {
       x = Math.sin(u * Math.PI * 3.5 * waveCycles) * 24 * latScale;
       y = Math.sin(u * Math.PI * 2.0 * waveCycles) * 1.8;

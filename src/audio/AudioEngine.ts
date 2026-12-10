@@ -103,6 +103,16 @@ class SoundEngine {
   private oceanSurfFilter: BiquadFilterNode | null = null;
   private oceanPhase = 0;
 
+  // Storm rainfall ambient bed (for midnight storm environment)
+  private rainLoopGain: GainNode | null = null;
+  private rainLoopFilter: BiquadFilterNode | null = null;
+  private isStormActive = false;
+
+  // Custom wrong-answer sound state
+  private customWrongAudioDataUrl: string | null = null;
+  private customWrongBuffer: AudioBuffer | null = null;
+  private customWrongDecodeSeq = 0;
+
   // Cycling acceleration drivetrain hum
   private accelOsc: OscillatorNode | null = null;
   private accelSubOsc: OscillatorNode | null = null;
@@ -128,6 +138,8 @@ class SoundEngine {
     musicVolume: 0.45,
     sfxVolume: 0.75,
     muted: false,
+    customWrongAudioDataUrl: null,
+    customWrongAudioLabel: null,
   };
 
   private gameMode: GameMode = 'cycling';
@@ -199,6 +211,10 @@ class SoundEngine {
       this.initSpatialBuses();
       this.initContinuousLoops();
       this.applySettings();
+
+      if (this.customWrongAudioDataUrl && !this.customWrongBuffer) {
+        this.decodeCustomWrongAudio(this.customWrongAudioDataUrl);
+      }
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -423,6 +439,21 @@ class SoundEngine {
     this.oceanSurfGain.connect(this.sfxGain);
     oceanSrc.start();
 
+    // 5b. Ambient steady storm downpour rain bed (Midnight Storm environment)
+    const rainSrc = this.ctx.createBufferSource();
+    rainSrc.buffer = this.pinkNoiseBuffer;
+    rainSrc.loop = true;
+    this.rainLoopFilter = this.ctx.createBiquadFilter();
+    this.rainLoopFilter.type = 'bandpass';
+    this.rainLoopFilter.frequency.value = 1450;
+    this.rainLoopFilter.Q.value = 0.55;
+    this.rainLoopGain = this.ctx.createGain();
+    this.rainLoopGain.gain.value = 0;
+    rainSrc.connect(this.rainLoopFilter);
+    this.rainLoopFilter.connect(this.rainLoopGain);
+    this.rainLoopGain.connect(this.sfxGain);
+    rainSrc.start();
+
     // 6. Cycling drivetrain hum (layered triangle + warm sub)
     this.accelOsc = this.ctx.createOscillator();
     this.accelOsc.type = 'triangle';
@@ -513,9 +544,143 @@ class SoundEngine {
     }
   }
 
+  public setStormActive(active: boolean): void {
+    this.isStormActive = active;
+    if (this.ctx && this.rainLoopGain) {
+      const target = active ? (this.isRacingActive ? 0.125 : 0.085) : 0;
+      this.rainLoopGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.25);
+    }
+  }
+
   public updateSettings(next: AudioSettings): void {
+    const prevCustomUrl = this.customWrongAudioDataUrl;
     this.settings = { ...next };
+    if (next.customWrongAudioDataUrl !== undefined) {
+      this.customWrongAudioDataUrl = next.customWrongAudioDataUrl ?? null;
+      if (this.customWrongAudioDataUrl !== prevCustomUrl) {
+        if (this.customWrongAudioDataUrl) {
+          this.decodeCustomWrongAudio(this.customWrongAudioDataUrl);
+        } else {
+          this.customWrongDecodeSeq++;
+          this.customWrongBuffer = null;
+        }
+      }
+    }
     this.applySettings();
+  }
+
+  private async decodeCustomWrongAudio(dataUrl: string): Promise<void> {
+    const seq = ++this.customWrongDecodeSeq;
+    try {
+      if (!this.ctx) return;
+      const res = await fetch(dataUrl);
+      const arr = await res.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr.slice(0));
+      if (seq === this.customWrongDecodeSeq) {
+        this.customWrongBuffer = decoded;
+      }
+    } catch {
+      if (seq === this.customWrongDecodeSeq) {
+        this.customWrongBuffer = null;
+      }
+    }
+  }
+
+  public async encodeCustomAudioBlobToDataUrl(blob: Blob): Promise<string> {
+    this.unlock();
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const decodeCtx = this.ctx ?? (AudioCtx ? new AudioCtx() : null);
+    if (!decodeCtx) {
+      throw new Error('Web Audio is not supported in this browser.');
+    }
+
+    const rawBytes = await blob.arrayBuffer();
+    const decoded = await decodeCtx.decodeAudioData(rawBytes.slice(0));
+    if (!decoded || decoded.length === 0 || decoded.duration < 0.03) {
+      throw new Error('The audio clip is empty or too short.');
+    }
+
+    // Trim cleanly to max 4.5s and normalize/resample to compact 24kHz 16-bit WAV (~215 KB max)
+    const targetRate = 24000;
+    const maxDuration = Math.min(4.5, decoded.duration);
+    const outSamples = Math.max(1, Math.floor(maxDuration * targetRate));
+    const channels = decoded.numberOfChannels;
+    const mono = new Float32Array(outSamples);
+
+    let peak = 0.001;
+    const ratio = decoded.sampleRate / targetRate;
+    for (let i = 0; i < outSamples; i++) {
+      const srcPos = Math.min(decoded.length - 1, i * ratio);
+      const idx0 = Math.floor(srcPos);
+      const idx1 = Math.min(decoded.length - 1, idx0 + 1);
+      const frac = srcPos - idx0;
+      let sum = 0;
+      for (let ch = 0; ch < channels; ch++) {
+        const chData = decoded.getChannelData(ch);
+        sum += chData[idx0] * (1 - frac) + chData[idx1] * frac;
+      }
+      const val = sum / channels;
+      mono[i] = val;
+      const abs = Math.abs(val);
+      if (abs > peak) peak = abs;
+    }
+
+    // Normalize gently & apply smooth 12ms fade-in + 60ms fade-out
+    const gain = Math.min(3.5, 0.92 / peak);
+    const fadeInSamples = Math.min(outSamples, Math.floor(targetRate * 0.012));
+    const fadeOutSamples = Math.min(outSamples, Math.floor(targetRate * 0.06));
+    for (let i = 0; i < outSamples; i++) {
+      let s = mono[i] * gain;
+      if (i < fadeInSamples) s *= i / fadeInSamples;
+      if (i >= outSamples - fadeOutSamples) {
+        s *= Math.max(0, (outSamples - 1 - i) / Math.max(1, fadeOutSamples));
+      }
+      mono[i] = Math.max(-1, Math.min(1, s));
+    }
+
+    const wavBuffer = new ArrayBuffer(44 + outSamples * 2);
+    const view = new DataView(wavBuffer);
+    const writeStr = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + outSamples * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // PCM format
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, targetRate, true);
+    view.setUint32(28, targetRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, outSamples * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < outSamples; i++) {
+      const sample = Math.max(-1, Math.min(1, mono[i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+
+    const wavBlob = new Blob([wavBuffer], { type: 'audio/wav' });
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          resolve(reader.result);
+        } else {
+          reject(new Error('Failed to encode custom audio.'));
+        }
+      };
+      reader.onerror = () => reject(new Error('Failed to read custom audio buffer.'));
+      reader.readAsDataURL(wavBlob);
+    });
   }
 
   public getSettings(): AudioSettings {
@@ -631,7 +796,7 @@ class SoundEngine {
     const tempo = this.isRacingActive ? 128 : 106;
     const stepDuration = 60 / tempo / 4; // 16th note
 
-    // Gently modulate ambient ocean surf even on the menu when speedboat is active
+    // Gently modulate ambient ocean surf & midnight rain even on the menu
     if (!this.isRacingActive && this.oceanSurfGain && this.oceanSurfFilter) {
       this.oceanPhase += 0.035;
       if (this.gameMode === 'speedboat') {
@@ -640,6 +805,14 @@ class SoundEngine {
         this.oceanSurfFilter.frequency.setTargetAtTime(240 + swell * 320, this.ctx.currentTime, 0.25);
       } else {
         this.oceanSurfGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
+      }
+    }
+    if (this.rainLoopGain && this.rainLoopFilter) {
+      const rainTarget = this.isStormActive ? (this.isRacingActive ? 0.125 : 0.085) : 0;
+      this.rainLoopGain.gain.setTargetAtTime(rainTarget, this.ctx.currentTime, 0.22);
+      if (this.isStormActive) {
+        const gust = 0.5 + 0.5 * Math.sin(this.oceanPhase * 0.65);
+        this.rainLoopFilter.frequency.setTargetAtTime(1280 + gust * 520, this.ctx.currentTime, 0.25);
       }
     }
 
@@ -1070,6 +1243,7 @@ class SoundEngine {
         this.brakeGain?.gain.setTargetAtTime(0, now, 0.05);
         this.draftGain?.gain.setTargetAtTime(0, now, 0.05);
         this.oceanSurfGain?.gain.setTargetAtTime(0, now, 0.08);
+        this.rainLoopGain?.gain.setTargetAtTime(0, now, 0.08);
         this.accelGain?.gain.setTargetAtTime(0, now, 0.05);
         this.engineGain?.gain.setTargetAtTime(0, now, 0.05);
         this.engineWhineGain?.gain.setTargetAtTime(0, now, 0.05);
@@ -1469,6 +1643,27 @@ class SoundEngine {
     if (!this.ctx || !this.sfxGain) return;
     const t = this.ctx.currentTime;
 
+    if (this.customWrongBuffer) {
+      const dur = Math.min(4.5, this.customWrongBuffer.duration);
+      this.duckMusic(0.5, Math.min(dur, 2.2));
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.customWrongBuffer;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.92, t + 0.015);
+      if (dur > 0.12) {
+        gain.gain.setValueAtTime(0.92, t + dur - 0.06);
+      }
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      src.connect(gain);
+      this.connectWithFx(gain, 'sfx', 0, 0.16, 0);
+      src.start(t);
+      src.stop(t + dur + 0.04);
+      return;
+    } else if (this.customWrongAudioDataUrl) {
+      this.decodeCustomWrongAudio(this.customWrongAudioDataUrl);
+    }
+
     // Gentle muted low wood-synth double-tone (warm, never harsh buzz)
     const freqs = [246.94, 185.0];
     freqs.forEach((freq, idx) => {
@@ -1501,6 +1696,54 @@ class SoundEngine {
       osc1.stop(start + 0.25);
       osc2.stop(start + 0.25);
     });
+  }
+
+  public playLightningThunder(intensity = 1): void {
+    if (!this.ctx || !this.sfxGain || !this.pinkNoiseBuffer) return;
+    if (this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const scale = Math.max(0.45, Math.min(1.2, intensity));
+
+    // 1. Sharp sky crack transient
+    if (this.whiteNoiseBuffer) {
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.whiteNoiseBuffer;
+      const cFilter = this.ctx.createBiquadFilter();
+      cFilter.type = 'bandpass';
+      cFilter.frequency.setValueAtTime(2400, t);
+      cFilter.frequency.exponentialRampToValueAtTime(420, t + 0.28);
+      cFilter.Q.value = 0.7;
+      const cGain = this.ctx.createGain();
+      cGain.gain.setValueAtTime(0.001, t);
+      cGain.gain.linearRampToValueAtTime(0.18 * scale, t + 0.01);
+      cGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.34);
+      crack.connect(cFilter);
+      cFilter.connect(cGain);
+      this.connectWithFx(cGain, 'sfx', (Math.random() - 0.5) * 0.7, 0.52, 0.12);
+      crack.start(t);
+      crack.stop(t + 0.36);
+    }
+
+    // 2. Deep rolling storm thunder rumble
+    const rumble = this.ctx.createBufferSource();
+    rumble.buffer = this.pinkNoiseBuffer;
+    const rFilter = this.ctx.createBiquadFilter();
+    rFilter.type = 'lowpass';
+    rFilter.frequency.setValueAtTime(280, t);
+    rFilter.frequency.linearRampToValueAtTime(160, t + 0.75);
+    rFilter.frequency.exponentialRampToValueAtTime(58, t + 2.35);
+
+    const rGain = this.ctx.createGain();
+    rGain.gain.setValueAtTime(0.001, t + 0.04);
+    rGain.gain.linearRampToValueAtTime(0.36 * scale, t + 0.18);
+    rGain.gain.setValueAtTime(0.24 * scale, t + 0.75);
+    rGain.gain.exponentialRampToValueAtTime(0.0008, t + 2.45);
+
+    rumble.connect(rFilter);
+    rFilter.connect(rGain);
+    this.connectWithFx(rGain, 'sfx', (Math.random() - 0.5) * 0.4, 0.55, 0);
+    rumble.start(t);
+    rumble.stop(t + 2.5);
   }
 
   public playTurboBoost(): void {

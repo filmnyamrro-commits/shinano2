@@ -621,6 +621,7 @@ export function createGroundTexture(envId: EnvironmentId, maxAnisotropy: number)
     ocean: { base: '#0369a1', a: '#0284c7', b: '#0ea5e9' },
     snow: { base: '#eff7ff', a: '#d6eafc', b: '#ffffff' },
     night: { base: '#23324d', a: '#1b273d', b: '#2f4163' },
+    storm: { base: '#141e2e', a: '#0f1726', b: '#1e2c42' },
   };
 
   const p = palettes[envId];
@@ -684,7 +685,7 @@ export function createGroundNormalTexture(envId: EnvironmentId, maxAnisotropy: n
   const rand = seededRand(7100 + envId.length * 53);
 
   const isRidged = envId === 'desert' || envId === 'snow';
-  const isPaved = envId === 'city' || envId === 'night';
+  const isPaved = envId === 'city' || envId === 'night' || envId === 'storm';
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -974,7 +975,12 @@ export function createSkyDomeTexture(
   ctx.scale(2, 2);
 
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  if (envId === 'night') {
+  if (envId === 'storm') {
+    grad.addColorStop(0, '#040812');
+    grad.addColorStop(0.36, skyColor);
+    grad.addColorStop(0.56, fogColor);
+    grad.addColorStop(1, fogColor);
+  } else if (envId === 'night') {
     grad.addColorStop(0, '#0b1630');
     grad.addColorStop(0.38, skyColor);
     grad.addColorStop(0.54, fogColor);
@@ -998,7 +1004,22 @@ export function createSkyDomeTexture(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  if (envId === 'night' || envId === 'stadium') {
+  if (envId === 'storm') {
+    // Brooding storm thunderclouds with subtle electric underglow
+    for (let c = 0; c < 46; c++) {
+      const cx = rand() * 1024;
+      const cy = 58 + rand() * 155;
+      const w = 48 + rand() * 68;
+      const h = 16 + rand() * 16;
+      const lit = rand() > 0.72;
+      ctx.fillStyle = lit ? 'rgba(56, 82, 122, 0.72)' : 'rgba(13, 21, 36, 0.88)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, w, h, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx - w * 0.45, cy + 4, w * 0.62, h * 0.82, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + w * 0.45, cy + 5, w * 0.58, h * 0.78, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (envId === 'night' || envId === 'stadium') {
     for (let i = 0; i < 320; i++) {
       const x = rand() * 1024;
       const y = rand() * 215;

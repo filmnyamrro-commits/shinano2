@@ -237,7 +237,7 @@ export function buildTrackAndEnvironment(
 
   // Atmospheric Sky Gradient + Cloud/Star Dome
   const skyTex = createSkyDomeTexture(
-    isWaterTrack && env.id !== 'night' ? 'ocean' : env.id,
+    isWaterTrack && env.id !== 'night' && env.id !== 'storm' ? 'ocean' : env.id,
     env.skyColor,
     env.fogColor
   );
@@ -314,6 +314,8 @@ export function buildTrackAndEnvironment(
         }
       } else if (env.id === 'stadium') {
         gy = cPt.y - 0.14;
+      } else if (env.id === 'storm') {
+        gy += Math.sin(gx * 0.045 + gz * 0.03) * 7.5 * hillFactor + hillFactor * 3.5;
       }
     }
     groundAttr.setY(i, gy);
@@ -321,11 +323,12 @@ export function buildTrackAndEnvironment(
   groundGeo.computeVertexNormals();
 
   const groundTex = createGroundTexture(isWaterTrack ? 'ocean' : env.id, maxAnisotropy);
+  const isStorm = env.id === 'storm';
   const groundMat = new THREE.MeshStandardMaterial({
     map: groundTex,
-    roughness: isWaterTrack ? 0.2 : 0.85,
-    metalness: isWaterTrack ? 0.16 : 0.0,
-    envMapIntensity: isWaterTrack ? 0.95 : 0.5,
+    roughness: isWaterTrack ? 0.2 : isStorm ? 0.34 : 0.85,
+    metalness: isWaterTrack ? 0.16 : isStorm ? 0.12 : 0.0,
+    envMapIntensity: isWaterTrack ? 0.95 : isStorm ? 0.9 : 0.5,
   });
   if (isWaterTrack) {
     applyOceanWaveShader(groundMat, waveTimeUniform, oceanWaveScale, 0x03457c, 0x22d3ee, 'ocean-ground-wave-v1');
@@ -412,9 +415,9 @@ export function buildTrackAndEnvironment(
     : createAsphaltTexture(maxAnisotropy);
   const roadMat = new THREE.MeshStandardMaterial({
     map: surfaceTex,
-    roughness: isWaterTrack ? 0.18 : 0.78,
-    metalness: isWaterTrack ? 0.16 : 0.02,
-    envMapIntensity: isWaterTrack ? 0.95 : 0.5,
+    roughness: isWaterTrack ? 0.18 : isStorm ? 0.2 : 0.78,
+    metalness: isWaterTrack ? 0.16 : isStorm ? 0.16 : 0.02,
+    envMapIntensity: isWaterTrack ? 0.95 : isStorm ? 1.1 : 0.5,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -2309,6 +2312,109 @@ export function buildTrackAndEnvironment(
     nBulbs.computeBoundingSphere();
     group.add(nPoles, nBulbs);
     disposables.push(nPoleGeo, nPoleMat, nBulbGeo, nBulbMat);
+  } else if (env.id === 'storm') {
+    // Dark storm-swept pine trees, granite cliff rocks, and glowing highway streetlamps
+    const stormPineCount = isF1 ? 260 : 140;
+    const spTrunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.2, 6);
+    const spTrunkMat = new THREE.MeshStandardMaterial({ color: 0x291d16, roughness: 0.78 });
+    const spCrownGeo = new THREE.ConeGeometry(1.75, 4.8, 7);
+    const spCrownMat = new THREE.MeshStandardMaterial({ color: 0x16382b, roughness: 0.45, metalness: 0.06 });
+    const spTrunks = new THREE.InstancedMesh(spTrunkGeo, spTrunkMat, stormPineCount);
+    const spCrowns = new THREE.InstancedMesh(spCrownGeo, spCrownMat, stormPineCount);
+    spTrunks.castShadow = true;
+    spCrowns.castShadow = true;
+
+    for (let i = 0; i < stormPineCount; i++) {
+      const t = (i + Math.random() * 0.7) / stormPineCount;
+      const p = curve.getPointAt(t);
+      const tg = curve.getTangentAt(t).normalize();
+      const rt = new THREE.Vector3().crossVectors(up, tg).normalize();
+      const side = i % 2 === 0 ? 1 : -1;
+      const dist = roadHalfWidth + 6.5 + Math.random() * 24;
+      const sc = 0.85 + Math.random() * 0.95;
+      const px = p.x + rt.x * side * dist;
+      const pz = p.z + rt.z * side * dist;
+
+      dummy.position.set(px, p.y + 1.0 * sc, pz);
+      dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      spTrunks.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, p.y + 3.6 * sc, pz);
+      dummy.updateMatrix();
+      spCrowns.setMatrixAt(i, dummy.matrix);
+    }
+    spTrunks.instanceMatrix.needsUpdate = true;
+    spCrowns.instanceMatrix.needsUpdate = true;
+    spTrunks.computeBoundingSphere();
+    spCrowns.computeBoundingSphere();
+    group.add(spTrunks, spCrowns);
+    disposables.push(spTrunkGeo, spTrunkMat, spCrownGeo, spCrownMat);
+
+    // Wet dark storm rocks flanking roadside
+    const rockClusterCount = isF1 ? 90 : 48;
+    const srGeo = new THREE.DodecahedronGeometry(1.5, 0);
+    const srMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.35,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const srInst = new THREE.InstancedMesh(srGeo, srMat, rockClusterCount);
+    for (let i = 0; i < rockClusterCount; i++) {
+      const t = (i + Math.random() * 0.8) / rockClusterCount;
+      const p = curve.getPointAt(t);
+      const tg = curve.getTangentAt(t).normalize();
+      const rt = new THREE.Vector3().crossVectors(up, tg).normalize();
+      const side = i % 2 === 0 ? -1 : 1;
+      const dist = roadHalfWidth + 9 + Math.random() * 22;
+      const sc = 0.9 + Math.random() * 2.2;
+      dummy.position.set(p.x + rt.x * side * dist, p.y + sc * 0.45, p.z + rt.z * side * dist);
+      dummy.rotation.set(Math.random(), Math.random() * Math.PI, Math.random() * 0.4);
+      dummy.scale.set(sc * 1.2, sc * 0.85, sc);
+      dummy.updateMatrix();
+      srInst.setMatrixAt(i, dummy.matrix);
+    }
+    srInst.instanceMatrix.needsUpdate = true;
+    srInst.computeBoundingSphere();
+    group.add(srInst);
+    disposables.push(srGeo, srMat);
+
+    // Rain-lit highway streetlamps along the storm circuit
+    const lampCount = isF1 ? 150 : 80;
+    const sPoleGeo = new THREE.CylinderGeometry(0.1, 0.13, 6.4, 8);
+    const sPoleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.25 });
+    const sBulbGeo = new THREE.BoxGeometry(0.82, 0.24, 0.36);
+    const sBulbMat = new THREE.MeshBasicMaterial({ color: 0xbae6fd });
+    const sPoles = new THREE.InstancedMesh(sPoleGeo, sPoleMat, lampCount);
+    const sBulbs = new THREE.InstancedMesh(sBulbGeo, sBulbMat, lampCount);
+
+    for (let i = 0; i < lampCount; i++) {
+      const t = i / lampCount;
+      const p = curve.getPointAt(t);
+      const tg = curve.getTangentAt(t).normalize();
+      const rt = new THREE.Vector3().crossVectors(up, tg).normalize();
+      const side = i % 2 === 0 ? 1 : -1;
+      const lx = p.x + rt.x * side * (roadHalfWidth + 1.65);
+      const lz = p.z + rt.z * side * (roadHalfWidth + 1.65);
+
+      dummy.position.set(lx, p.y + 3.1, lz);
+      dummy.rotation.set(0, Math.atan2(tg.x, tg.z), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      sPoles.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(lx - rt.x * side * 0.35, p.y + 6.3, lz - rt.z * side * 0.35);
+      dummy.updateMatrix();
+      sBulbs.setMatrixAt(i, dummy.matrix);
+    }
+    sPoles.instanceMatrix.needsUpdate = true;
+    sBulbs.instanceMatrix.needsUpdate = true;
+    sPoles.computeBoundingSphere();
+    sBulbs.computeBoundingSphere();
+    group.add(sPoles, sBulbs);
+    disposables.push(sPoleGeo, sPoleMat, sBulbGeo, sBulbMat);
   }
 
   // 4. Track Obstacles (Cones, Barriers, Puddles, Rocks, Logs, and Ramps)
@@ -2533,7 +2639,7 @@ export function buildTrackAndEnvironment(
     const gRefMat = new THREE.MeshStandardMaterial({
       color: 0xf97316,
       emissive: 0xea580c,
-      emissiveIntensity: env.id === 'night' ? 0.9 : 0.25,
+      emissiveIntensity: env.id === 'night' || env.id === 'storm' ? 1.15 : 0.25,
       roughness: 0.25,
     });
     const gPosts = new THREE.InstancedMesh(gPostGeo, gPostMat, postCount);

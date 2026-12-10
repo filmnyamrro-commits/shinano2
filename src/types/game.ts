@@ -34,7 +34,8 @@ export type EnvironmentId =
   | 'coastal'
   | 'ocean'
   | 'snow'
-  | 'night';
+  | 'night'
+  | 'storm';
 
 export type LeagueId =
   | 'all'
@@ -109,6 +110,8 @@ export interface AudioSettings {
   musicVolume: number; // 0 to 1
   sfxVolume: number; // 0 to 1
   muted: boolean;
+  customWrongAudioDataUrl?: string | null;
+  customWrongAudioLabel?: string | null;
 }
 
 export interface EnvironmentConfig {
