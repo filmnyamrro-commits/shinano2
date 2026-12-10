@@ -1,6 +1,6 @@
 export type GameMode = 'cycling' | 'f1';
 export type PlayerMode = '1p' | '2p';
-export type GraphicsQuality = '4k' | 'high' | 'standard';
+export type GraphicsQuality = 'high' | 'standard';
 
 export type ScreenState =
   | 'menu'

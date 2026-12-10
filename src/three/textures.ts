@@ -919,15 +919,15 @@ export function createSkyDomeTexture(
   skyColor: string,
   fogColor: string
 ): THREE.CanvasTexture {
-  // True 4K UHD panoramic stylized arcade sky dome (4096 x 2048)
+  // Panoramic stylized arcade sky dome (2048 x 1024)
   const canvas = document.createElement('canvas');
-  canvas.width = 4096;
-  canvas.height = 2048;
+  canvas.width = 2048;
+  canvas.height = 1024;
   const ctx = canvas.getContext('2d')!;
   const rand = seededRand(2025 + envId.length * 17);
 
   ctx.save();
-  ctx.scale(4, 4);
+  ctx.scale(2, 2);
 
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
   if (envId === 'night') {

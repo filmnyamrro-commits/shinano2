@@ -17,7 +17,6 @@ const QUALITY_OPTIONS: {
   label: string;
   sublabel: string;
 }[] = [
-  { id: '4k', label: '4K UHD', sublabel: '2160p · 4K Shadows' },
   { id: 'high', label: 'High', sublabel: 'HiDPI · 2K Shadows' },
   { id: 'standard', label: 'Performance', sublabel: '1× · Fast FPS' },
 ];
@@ -57,7 +56,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="custom-scroll max-h-[82vh] space-y-4 overflow-y-auto p-5">
-          {/* Graphics Quality Setting (4K UHD / High / Performance) */}
+          {/* Graphics Quality Setting (High / Performance) */}
           <div className="rounded-xl border border-white/10 bg-slate-950/70 p-4">
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-sm font-bold text-white">
@@ -65,15 +64,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Graphics Quality
               </span>
               <span className="text-xs font-semibold text-sky-400">
-                {graphicsQuality === '4k'
-                  ? '3840×2160 Supersampled'
-                  : graphicsQuality === 'high'
-                    ? 'Native HiDPI'
-                    : 'Fast Frame Rate'}
+                {graphicsQuality === 'high' ? 'Native HiDPI' : 'Fast Frame Rate'}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {QUALITY_OPTIONS.map((opt) => {
                 const active = graphicsQuality === opt.id;
                 return (

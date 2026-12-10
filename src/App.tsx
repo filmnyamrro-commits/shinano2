@@ -138,16 +138,16 @@ export default function App() {
   });
 
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() => {
-    if (typeof window === 'undefined') return '4k';
+    if (typeof window === 'undefined') return 'high';
     try {
       const saved = window.localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY);
-      if (saved === '4k' || saved === 'high' || saved === 'standard') {
+      if (saved === 'high' || saved === 'standard') {
         return saved;
       }
     } catch {
       // Ignore storage access errors
     }
-    return '4k';
+    return 'high';
   });
 
   const [telemetry, setTelemetry] = useState<RaceTelemetry>(INITIAL_TELEMETRY);
@@ -533,7 +533,7 @@ export default function App() {
     soundEngine.updateSettings(audioSettings);
   }, [audioSettings]);
 
-  // Sync & persist 4K / High / Performance graphics quality
+  // Sync & persist High / Performance graphics quality
   useEffect(() => {
     engineRef.current?.setGraphicsQuality(graphicsQuality);
     try {
@@ -1284,7 +1284,7 @@ export default function App() {
         />
       )}
 
-      {/* Game & Audio Settings (includes 4K Graphics & 2P No AI setting) */}
+      {/* Game & Audio Settings (includes Graphics & 2P No AI setting) */}
       {screen === 'settings' && (
         <SettingsModal
           settings={audioSettings}

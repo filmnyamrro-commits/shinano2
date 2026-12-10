@@ -262,7 +262,7 @@ export class RacingEngine {
   // Simulation state
   private gameMode: GameMode = 'cycling';
   private playerMode: PlayerMode = '1p';
-  private graphicsQuality: GraphicsQuality = '4k';
+  private graphicsQuality: GraphicsQuality = 'high';
   private showcaseFocus: 1 | 2 = 1;
   private mode: EngineMode = 'showcase';
   private showcaseOrbitAngle = 0.55;
@@ -281,7 +281,7 @@ export class RacingEngine {
     callbacks: RacingEngineCallbacks,
     initialCustom2?: CyclistCustomization,
     initialClub2?: FootballClub,
-    initialGraphicsQuality: GraphicsQuality = '4k'
+    initialGraphicsQuality: GraphicsQuality = 'high'
   ) {
     this.container = container;
     this.baseEnv = initialEnv;
@@ -619,35 +619,14 @@ export class RacingEngine {
   };
 
   private getEffectivePixelRatio(): number {
-    if (this.isSoftwareGl) return 1;
-    const baseHiDpi = Math.min(window.devicePixelRatio || 1, 2);
-    if (this.graphicsQuality === 'standard') {
-      return 1;
-    }
-    if (this.graphicsQuality === 'high') {
-      return baseHiDpi;
-    }
-    // True 4K UHD supersampling (targets 3840x2160 within GPU texture/renderbuffer limits)
-    const maxTex = this.renderer.capabilities.maxTextureSize || 4096;
-    const gl = this.renderer.getContext();
-    const maxRb = (gl?.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number) || maxTex;
-    const safeMaxDim = Math.min(maxTex, maxRb, 4096);
-    const areaScale = Math.sqrt((3840 * 2160) / Math.max(this.viewWidth * this.viewHeight, 1));
-    const maxAllowedRatio = Math.max(1, safeMaxDim / Math.max(this.viewWidth, this.viewHeight, 1));
-    const ratio4k = Math.min(3.5, Math.max(baseHiDpi, areaScale), maxAllowedRatio);
-    return Math.round(ratio4k * 20) / 20;
+    if (this.isSoftwareGl || this.graphicsQuality === 'standard') return 1;
+    return Math.min(window.devicePixelRatio || 1, 2);
   }
 
   private getEffectiveShadowMapSize(): number {
-    if (this.isSoftwareGl) return 1024;
+    if (this.isSoftwareGl || this.graphicsQuality === 'standard') return 1024;
     const maxTex = this.renderer.capabilities.maxTextureSize || 2048;
-    if (this.graphicsQuality === '4k') {
-      return Math.min(4096, maxTex);
-    }
-    if (this.graphicsQuality === 'high') {
-      return Math.min(2048, maxTex);
-    }
-    return 1024;
+    return Math.min(2048, maxTex);
   }
 
   private applyGraphicsSettings(): void {
