@@ -955,6 +955,7 @@ export class RacingEngine {
   }
 
   public setGameMode(nextGameMode: GameMode, envOverride?: EnvironmentConfig): void {
+    soundEngine.setGameMode(nextGameMode);
     if (this.gameMode === nextGameMode) {
       if (envOverride && envOverride.id !== this.baseEnv.id) {
         this.loadEnvironment(envOverride);
@@ -2598,6 +2599,7 @@ export class RacingEngine {
       isAirborne: audioRacer.verticalY > 0.15,
       isF1: this.gameMode === 'f1',
       isSpeedboat: this.gameMode === 'speedboat',
+      isDrafting: audioRacer.isDrafting,
       isPaused: false,
     });
   }
