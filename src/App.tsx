@@ -11,13 +11,20 @@ import { EnvironmentModal } from './components/EnvironmentModal';
 import { FinishScreen } from './components/FinishScreen';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { MainMenu } from './components/MainMenu';
+import { OnlineLobbyModal } from './components/OnlineLobbyModal';
 import { PreRaceOverlay } from './components/PreRaceOverlay';
 import { ActiveQuizState, RaceHUD } from './components/RaceHUD';
 import { SettingsModal } from './components/SettingsModal';
 import { ENVIRONMENT_MAP, ENVIRONMENTS, getEffectiveEnvironment } from './data/environments';
 import { FOOTBALL_CLUBS } from './data/footballClubs';
 import { getDifficultyConfig, getQuestionsForGrade, shuffleQuestions } from './data/scienceQuestions';
+import { ConnectionStatus, getRoomCodeFromUrl, OnlineMatchClient } from './network/OnlineMatchClient';
 import { P2FinishStats, RacingEngine } from './three/RacingEngine';
+import type {
+  OnlinePublicRoomInfo,
+  OnlineRoomState,
+  ServerToClientMessage,
+} from './types/online';
 import {
   AudioSettings,
   CyclistCustomization,
@@ -154,6 +161,18 @@ export default function App() {
   const [quiz, setQuiz] = useState<ActiveQuizState | null>(null);
   const [quizP2, setQuizP2] = useState<ActiveQuizState | null>(null);
   const [raceSummary, setRaceSummary] = useState<RaceSummary | null>(null);
+
+  // Online Multiplayer State
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [onlinePlayersCount, setOnlinePlayersCount] = useState(0);
+  const [publicRooms, setPublicRooms] = useState<OnlinePublicRoomInfo[]>([]);
+  const [onlineRoom, setOnlineRoom] = useState<OnlineRoomState | null>(null);
+  const [onlineSelfId, setOnlineSelfId] = useState<string | null>(null);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [pendingUrlRoomCode, setPendingUrlRoomCode] = useState<string | null>(() =>
+    getRoomCodeFromUrl()
+  );
+
   const [unlockedClubIds, setUnlockedClubIds] = useState<string[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
@@ -210,6 +229,8 @@ export default function App() {
   selectedDifficultyRef.current = selectedDifficulty;
   const clubRef = useRef(selectedClub);
   clubRef.current = selectedClub;
+  const customRef = useRef(customization);
+  customRef.current = customization;
   const clubP2Ref = useRef(selectedClubP2);
   clubP2Ref.current = selectedClubP2;
   const customP2Ref = useRef(customizationP2);
@@ -224,6 +245,16 @@ export default function App() {
   quizRef.current = quiz;
   const quizP2Ref = useRef<ActiveQuizState | null>(quizP2);
   quizP2Ref.current = quizP2;
+  const onlineClientRef = useRef<OnlineMatchClient | null>(null);
+  const onlineRoomRef = useRef<OnlineRoomState | null>(onlineRoom);
+  onlineRoomRef.current = onlineRoom;
+  const onlineSelfIdRef = useRef<string | null>(onlineSelfId);
+  onlineSelfIdRef.current = onlineSelfId;
+  const onlineTokenRef = useRef<string | null>(null);
+  const pendingUrlRoomRef = useRef<string | null>(pendingUrlRoomCode);
+  pendingUrlRoomRef.current = pendingUrlRoomCode;
+  const lastCountdownKeyRef = useRef<string>('');
+  const returnScreenAfterModalRef = useRef<'menu' | 'online'>('menu');
 
   const statsRef = useRef({
     correctAnswers: 0,
@@ -282,16 +313,23 @@ export default function App() {
   const syncEngineInput = useCallback(() => {
     const k1 = keyInputRef.current;
     const t1 = touchInputRef.current;
-    engineRef.current?.setInput(
-      {
-        accelerate: k1.accelerate || t1.accelerate,
-        brake: k1.brake || t1.brake,
-        jump: k1.jump || t1.jump,
-        left: k1.left || t1.left,
-        right: k1.right || t1.right,
-      },
-      1
-    );
+    const p1Input: InputState = {
+      accelerate: k1.accelerate || t1.accelerate,
+      brake: k1.brake || t1.brake,
+      jump: k1.jump || t1.jump,
+      left: k1.left || t1.left,
+      right: k1.right || t1.right,
+    };
+    engineRef.current?.setInput(p1Input, 1);
+
+    if (
+      playerModeRef.current === 'online' &&
+      (screenRef.current === 'racing' ||
+        screenRef.current === 'countdown' ||
+        screenRef.current === 'paused')
+    ) {
+      onlineClientRef.current?.sendInput(p1Input);
+    }
 
     const k2 = keyInputP2Ref.current;
     const t2 = touchInputP2Ref.current;
@@ -562,6 +600,22 @@ export default function App() {
     const active = slot === 1 ? quizRef.current : quizP2Ref.current;
     if (!active || active.status !== 'answering') return;
 
+    // Online mode: grade authoritatively on the server
+    if (playerModeRef.current === 'online') {
+      if (slot !== 1 || active.selectedOption !== null) return;
+      const quizId = 'quizId' in active.question ? active.question.quizId : active.question.id;
+      setQuiz({
+        ...active,
+        selectedOption: optionIndex,
+      });
+      onlineClientRef.current?.send({
+        type: 'quiz:answer',
+        quizId,
+        optionIndex,
+      });
+      return;
+    }
+
     const setActiveQuiz = slot === 1 ? setQuiz : setQuizP2;
     const statsTarget = slot === 1 ? statsRef.current : statsP2Ref.current;
     const timerTarget = slot === 1 ? quizClearTimerRef : quizClearTimerP2Ref;
@@ -572,7 +626,8 @@ export default function App() {
       timerTarget.current = null;
     }
 
-    const isCorrect = optionIndex === active.question.correctIndex;
+    const expectedIndex = 'correctIndex' in active.question ? active.question.correctIndex : -1;
+    const isCorrect = optionIndex === expectedIndex;
     if (isCorrect) {
       statsTarget.correctAnswers += 1;
       statsTarget.totalBoosts += 1;
@@ -629,12 +684,21 @@ export default function App() {
     [handleAnswerForSlot]
   );
 
-  // Quiz countdown & spawn ticker (only advances while actively racing)
+  // Quiz countdown & spawn ticker (only advances while actively racing; server spawns quizzes in online mode)
   useEffect(() => {
     if (screen !== 'racing') return;
 
     const interval = window.setInterval(() => {
-      // Player 1 Quiz Tick
+      if (playerModeRef.current === 'online') {
+        const current1 = quizRef.current;
+        if (current1 && current1.status === 'answering') {
+          const nextTime = Math.max(0, current1.timeRemaining - 0.1);
+          setQuiz({ ...current1, timeRemaining: nextTime });
+        }
+        return;
+      }
+
+      // Player 1 Quiz Tick (local 1P / 2P)
       const current1 = quizRef.current;
       if (current1) {
         if (current1.status === 'answering') {
@@ -838,9 +902,35 @@ export default function App() {
     }
   }, []);
 
+  const buildOnlineProfile = useCallback(() => {
+    const c = customRef.current;
+    const club = clubRef.current;
+    const trimmed = c.playerName.trim();
+    return {
+      name: trimmed || `${club.shortCode} Racer`,
+      clubId: club.id,
+      customization: c,
+    };
+  }, []);
+
+  const openOnlineLobby = useCallback(() => {
+    soundEngine.playClick();
+    soundEngine.setRacingLoopActive(false);
+    setOnlineError(null);
+    returnScreenAfterModalRef.current = 'online';
+    onlineClientRef.current?.connect();
+    onlineClientRef.current?.send({ type: 'lobby:list' });
+    setScreen('online');
+  }, []);
+
   const handleSelectPlayerMode = useCallback(
     (nextPlayerMode: PlayerMode) => {
       soundEngine.playClick();
+      if (nextPlayerMode === 'online') {
+        openOnlineLobby();
+        return;
+      }
+
       playerModeRef.current = nextPlayerMode;
       setPlayerMode(nextPlayerMode);
 
@@ -871,7 +961,7 @@ export default function App() {
         }
       }
     },
-    [applyAutoClubTeamsForMode]
+    [applyAutoClubTeamsForMode, openOnlineLobby]
   );
 
   const beginRaceFromPreRace = useCallback(() => {
@@ -955,6 +1045,15 @@ export default function App() {
 
   const togglePause = useCallback(() => {
     soundEngine.playClick();
+    if (playerModeRef.current === 'online') {
+      if (screenRef.current === 'racing') {
+        setScreen('paused');
+      } else if (screenRef.current === 'paused') {
+        setScreen('racing');
+      }
+      return;
+    }
+
     if (screenRef.current === 'racing') {
       engineRef.current?.setMode('paused');
       soundEngine.setRacingLoopActive(false);
@@ -975,9 +1074,350 @@ export default function App() {
     setQuizP2(null);
     setRaceSummary(null);
     soundEngine.setRacingLoopActive(false);
+
+    if (playerModeRef.current === 'online') {
+      onlineClientRef.current?.send({ type: 'room:leave' });
+      onlineClientRef.current?.setActiveSession(null, null, null);
+      onlineClientRef.current?.resetInputCache();
+      setOnlineRoom(null);
+      engineRef.current?.clearOnlineRemotes();
+      playerModeRef.current = '1p';
+      setPlayerMode('1p');
+      engineRef.current?.setPlayerMode('1p');
+      if (gameModeRef.current === 'speedboat') {
+        const cityEnv = ENVIRONMENT_MAP.city ?? DEFAULT_ENV;
+        gameModeRef.current = 'cycling';
+        setGameMode('cycling');
+        envRef.current = cityEnv;
+        setSelectedEnv(cityEnv);
+        engineRef.current?.setGameMode('cycling', cityEnv);
+      }
+    }
+
+    returnScreenAfterModalRef.current = 'menu';
     engineRef.current?.setMode('showcase');
     setScreen('menu');
   }, [clearCountdownTimers, clearQuizTimers]);
+
+  // Persistent Online Match WebSocket client lifecycle
+  useEffect(() => {
+    const client = new OnlineMatchClient();
+    onlineClientRef.current = client;
+
+    const unsubStatus = client.onStatusChange((st) => {
+      setConnectionStatus(st);
+    });
+
+    const unsubMsg = client.onMessage((msg: ServerToClientMessage) => {
+      switch (msg.type) {
+        case 'connected': {
+          onlineSelfIdRef.current = msg.playerId;
+          onlineTokenRef.current = msg.token;
+          setOnlineSelfId(msg.playerId);
+          setPublicRooms(msg.publicRooms);
+          setOnlinePlayersCount(msg.onlinePlayers);
+          if (pendingUrlRoomRef.current && !onlineRoomRef.current) {
+            const code = pendingUrlRoomRef.current;
+            pendingUrlRoomRef.current = null;
+            setPendingUrlRoomCode(null);
+            returnScreenAfterModalRef.current = 'online';
+            setScreen('online');
+            client.send({
+              type: 'room:join',
+              roomCode: code,
+              profile: buildOnlineProfile(),
+            });
+          }
+          break;
+        }
+        case 'lobby:rooms': {
+          setPublicRooms(msg.publicRooms);
+          setOnlinePlayersCount(msg.onlinePlayers);
+          break;
+        }
+        case 'room:error': {
+          setOnlineError(msg.message);
+          break;
+        }
+        case 'room:left': {
+          onlineRoomRef.current = null;
+          setOnlineRoom(null);
+          client.setActiveSession(null, null, null);
+          client.resetInputCache();
+          engineRef.current?.clearOnlineRemotes();
+          if (screenRef.current !== 'menu' && screenRef.current !== 'online') {
+            clearQuizTimers();
+            clearCountdownTimers();
+            setCountdownState(null);
+            setQuiz(null);
+            setRaceSummary(null);
+            soundEngine.setRacingLoopActive(false);
+            playerModeRef.current = '1p';
+            setPlayerMode('1p');
+            engineRef.current?.setPlayerMode('1p');
+            engineRef.current?.setMode('showcase');
+            setScreen('online');
+          }
+          break;
+        }
+        case 'room:state': {
+          const prevRoom = onlineRoomRef.current;
+          onlineRoomRef.current = msg.room;
+          onlineSelfIdRef.current = msg.selfId;
+          setOnlineRoom(msg.room);
+          setOnlineSelfId(msg.selfId);
+          setOnlineError(null);
+          client.setActiveSession(msg.room.roomCode, msg.selfId, onlineTokenRef.current);
+
+          if (playerModeRef.current !== 'online') {
+            playerModeRef.current = 'online';
+            setPlayerMode('online');
+            engineRef.current?.setPlayerMode('online');
+          }
+
+          const roomEnv = ENVIRONMENT_MAP[msg.room.environmentId] ?? DEFAULT_ENV;
+          if (
+            gameModeRef.current !== msg.room.gameMode ||
+            envRef.current.id !== roomEnv.id
+          ) {
+            gameModeRef.current = msg.room.gameMode;
+            setGameMode(msg.room.gameMode);
+            envRef.current = roomEnv;
+            setSelectedEnv(roomEnv);
+            engineRef.current?.setGameMode(msg.room.gameMode, roomEnv);
+          }
+
+          if (selectedGradeRef.current !== msg.room.grade) {
+            selectedGradeRef.current = msg.room.grade;
+            setSelectedGrade(msg.room.grade);
+          }
+          if (selectedDifficultyRef.current !== msg.room.difficulty) {
+            selectedDifficultyRef.current = msg.room.difficulty;
+            setSelectedDifficulty(msg.room.difficulty);
+          }
+
+          engineRef.current?.configureOnlineRoom(msg.room, msg.selfId);
+
+          if (msg.room.phase === 'waiting') {
+            lastCountdownKeyRef.current = '';
+            const wasInRaceFlow =
+              screenRef.current === 'countdown' ||
+              screenRef.current === 'racing' ||
+              screenRef.current === 'paused' ||
+              screenRef.current === 'finished';
+            if (wasInRaceFlow || !prevRoom) {
+              clearQuizTimers();
+              setQuiz(null);
+              setRaceSummary(null);
+              setCountdownState(null);
+              soundEngine.setRacingLoopActive(false);
+              engineRef.current?.setMode('showcase');
+              if (screenRef.current !== 'clubs' && screenRef.current !== 'customize') {
+                returnScreenAfterModalRef.current = 'online';
+                setScreen('online');
+              }
+            }
+          } else if (msg.room.phase === 'countdown') {
+            if (screenRef.current !== 'countdown') {
+              soundEngine.unlock();
+              soundEngine.startMusic();
+              soundEngine.setRacingLoopActive(false);
+              resetRaceSessionState();
+              engineRef.current?.configureOnlineRoom(msg.room, msg.selfId);
+              engineRef.current?.startCountdown();
+              setScreen('countdown');
+            }
+            const cKey = `${msg.room.countdownLights}:${msg.room.countdownLabel}`;
+            if (cKey !== lastCountdownKeyRef.current) {
+              lastCountdownKeyRef.current = cKey;
+              engineRef.current?.setStartLights(msg.room.countdownLights);
+              setCountdownState({
+                lightsLit: msg.room.countdownLights,
+                label: msg.room.countdownLabel,
+              });
+              if (msg.room.countdownLights > 0) {
+                const isF1 = msg.room.gameMode === 'f1';
+                const step = isF1
+                  ? msg.room.countdownLights
+                  : msg.room.countdownLights <= 1
+                    ? 1
+                    : msg.room.countdownLights <= 3
+                      ? 2
+                      : 3;
+                soundEngine.playCountdownBeep(isF1, step);
+              }
+            }
+          }
+          break;
+        }
+        case 'race:start': {
+          lastCountdownKeyRef.current = '';
+          const roomEnv = ENVIRONMENT_MAP[msg.room.environmentId] ?? DEFAULT_ENV;
+          gameModeRef.current = msg.room.gameMode;
+          setGameMode(msg.room.gameMode);
+          envRef.current = roomEnv;
+          setSelectedEnv(roomEnv);
+          engineRef.current?.setGameMode(msg.room.gameMode, roomEnv);
+          engineRef.current?.configureOnlineRoom(msg.room, onlineSelfIdRef.current ?? '');
+          engineRef.current?.setStartLights(0);
+          engineRef.current?.beginRace();
+          setCountdownState(null);
+          setRaceSummary(null);
+          setQuiz(null);
+          statsRef.current = { correctAnswers: 0, incorrectAnswers: 0, totalBoosts: 0 };
+          soundEngine.unlock();
+          soundEngine.playRaceStart(msg.room.gameMode === 'f1');
+          soundEngine.setRacingLoopActive(true);
+          client.resetInputCache();
+          setScreen('racing');
+          syncEngineInput();
+          break;
+        }
+        case 'race:state': {
+          engineRef.current?.applyOnlineRaceState(msg.payload);
+          break;
+        }
+        case 'race:quiz': {
+          if (quizClearTimerRef.current !== null) {
+            window.clearTimeout(quizClearTimerRef.current);
+            quizClearTimerRef.current = null;
+          }
+          setQuiz({
+            question: msg.quiz,
+            timeRemaining: msg.quiz.maxTime,
+            maxTime: msg.quiz.maxTime,
+            selectedOption: null,
+            status: 'answering',
+            isMeteorCancel: msg.quiz.isMeteorCancel,
+          });
+          break;
+        }
+        case 'race:quiz_result': {
+          if (quizClearTimerRef.current !== null) {
+            window.clearTimeout(quizClearTimerRef.current);
+            quizClearTimerRef.current = null;
+          }
+          const active = quizRef.current;
+          if (msg.result.isCorrect) {
+            statsRef.current.correctAnswers += 1;
+            statsRef.current.totalBoosts += 1;
+            soundEngine.playCorrectAnswer();
+          } else {
+            statsRef.current.incorrectAnswers += 1;
+            soundEngine.playWrongAnswer();
+          }
+
+          if (active) {
+            setQuiz({
+              ...active,
+              selectedOption: msg.result.selectedOption,
+              status: msg.result.isCorrect ? 'correct' : 'wrong',
+              resolvedCorrectIndex: msg.result.correctIndex,
+              resolvedExplanation: msg.result.explanation,
+            });
+          }
+
+          quizClearTimerRef.current = window.setTimeout(
+            () => {
+              setQuiz(null);
+            },
+            msg.result.isCorrect ? 1800 : 2800
+          );
+          break;
+        }
+        case 'race:finish': {
+          clearQuizTimers();
+          setQuiz(null);
+          setCountdownState(null);
+          engineRef.current?.applyOnlineFinish(msg.payload);
+          const room = onlineRoomRef.current;
+          const selfId = onlineSelfIdRef.current;
+          const myStat = msg.payload.playerStats.find((s) => s.id === selfId);
+          const standings = msg.payload.standings.map((s) => ({
+            ...s,
+            isPlayer: s.id === selfId,
+          }));
+          const myPos = myStat?.position ?? standings.find((s) => s.isPlayer)?.position ?? 1;
+          const roomEnv = room
+            ? (ENVIRONMENT_MAP[room.environmentId] ?? envRef.current)
+            : envRef.current;
+          const effectiveEnv = getEffectiveEnvironment(
+            roomEnv,
+            room?.gameMode ?? gameModeRef.current
+          );
+          const correctAnswers = myStat?.correctAnswers ?? statsRef.current.correctAnswers;
+          const incorrectAnswers = myStat?.incorrectAnswers ?? statsRef.current.incorrectAnswers;
+          const totalQ = correctAnswers + incorrectAnswers;
+          const accuracy = totalQ > 0 ? correctAnswers / totalQ : 1;
+          const timeRatio = msg.payload.elapsedSeconds / effectiveEnv.timeLimitSeconds;
+
+          let rating: RaceSummary['rating'] = 'B';
+          let ratingTitle = 'Online Finisher';
+          if (!msg.payload.completed) {
+            rating = 'C';
+            ratingTitle = 'Time Expired';
+          } else if (myPos === 1 && accuracy >= 0.75 && timeRatio < 0.78) {
+            rating = 'S';
+            ratingTitle = 'Online Champion';
+          } else if (myPos === 1) {
+            rating = 'A';
+            ratingTitle = 'Online Winner';
+          } else if (myPos === 2) {
+            rating = 'A';
+            ratingTitle = 'Runner-Up';
+          }
+
+          setRaceSummary({
+            gameMode: room?.gameMode ?? gameModeRef.current,
+            playerMode: 'online',
+            grade: room?.grade ?? selectedGradeRef.current,
+            difficulty: room?.difficulty ?? selectedDifficultyRef.current,
+            completed: msg.payload.completed,
+            finishTimeSeconds: msg.payload.elapsedSeconds,
+            correctAnswers,
+            incorrectAnswers,
+            totalBoosts: myStat?.totalBoosts ?? statsRef.current.totalBoosts,
+            topSpeedKmh: myStat?.topSpeedKmh ?? 0,
+            obstaclesHit: myStat?.obstaclesHit ?? 0,
+            obstaclesCleared: myStat?.obstaclesCleared ?? 0,
+            position: myPos,
+            totalRacers: standings.length,
+            standings,
+            club: clubRef.current,
+            environment: roomEnv,
+            rating,
+            ratingTitle,
+          });
+          setScreen('finished');
+          break;
+        }
+      }
+    });
+
+    client.connect();
+
+    return () => {
+      unsubStatus();
+      unsubMsg();
+      client.disconnect();
+      onlineClientRef.current = null;
+    };
+  }, [buildOnlineProfile, clearCountdownTimers, clearQuizTimers, resetRaceSessionState, syncEngineInput]);
+
+  // Sync player club/customization updates live while waiting in an online room
+  useEffect(() => {
+    const room = onlineRoomRef.current;
+    if (
+      room &&
+      room.phase === 'waiting' &&
+      playerModeRef.current === 'online'
+    ) {
+      onlineClientRef.current?.send({
+        type: 'room:update_profile',
+        profile: buildOnlineProfile(),
+      });
+    }
+  }, [buildOnlineProfile, customization, selectedClub]);
 
   // Keyboard bindings (1P vs 2P Boat-Only split controls; W moves forward reliably)
   useEffect(() => {
@@ -1005,7 +1445,7 @@ export default function App() {
       }
 
       if (screenRef.current === 'countdown') {
-        if (code === 'Escape') {
+        if (code === 'Escape' && playerModeRef.current !== 'online') {
           e.preventDefault();
           clearCountdownTimers();
           setCountdownState(null);
@@ -1312,14 +1752,116 @@ export default function App() {
           p2Club={selectedClubP2}
           selectedEnv={selectedEnv}
           audioSettings={audioSettings}
+          onlinePlayersCount={onlinePlayersCount}
           onSelectGameMode={handleSelectGameMode}
           onSelectPlayerMode={handleSelectPlayerMode}
           onStartRace={openPreRace}
+          onOpenOnlineLobby={openOnlineLobby}
           onNavigate={(next) => {
             soundEngine.playClick();
+            returnScreenAfterModalRef.current = 'menu';
             setScreen(next);
           }}
           onToggleMute={handleToggleMute}
+        />
+      )}
+
+      {/* Online Multiplayer Lobby & Room Lounge */}
+      {screen === 'online' && (
+        <OnlineLobbyModal
+          connectionStatus={connectionStatus}
+          onlinePlayersCount={onlinePlayersCount}
+          publicRooms={publicRooms}
+          room={onlineRoom}
+          selfId={onlineSelfId}
+          errorMessage={onlineError}
+          playerName={customization.playerName}
+          selectedClub={selectedClub}
+          gameMode={gameMode}
+          selectedEnv={selectedEnv}
+          selectedGrade={selectedGrade}
+          selectedDifficulty={selectedDifficulty}
+          initialRoomCode={pendingUrlRoomCode ?? ''}
+          onDismissError={() => setOnlineError(null)}
+          onPlayerNameChange={(name) =>
+            setCustomization((prev) => ({
+              ...prev,
+              playerName: name,
+            }))
+          }
+          onQuickMatch={(preferredMode) => {
+            soundEngine.playClick();
+            setOnlineError(null);
+            onlineClientRef.current?.send({
+              type: 'room:quickmatch',
+              profile: buildOnlineProfile(),
+              preferredMode,
+            });
+          }}
+          onCreateRoom={(options) => {
+            soundEngine.playClick();
+            setOnlineError(null);
+            onlineClientRef.current?.send({
+              type: 'room:create',
+              profile: buildOnlineProfile(),
+              isPublic: options.isPublic,
+              gameMode: options.gameMode,
+              environmentId: options.environmentId,
+              grade: options.grade,
+              difficulty: options.difficulty,
+            });
+          }}
+          onJoinRoom={(roomCode) => {
+            soundEngine.playClick();
+            setOnlineError(null);
+            onlineClientRef.current?.send({
+              type: 'room:join',
+              roomCode,
+              profile: buildOnlineProfile(),
+            });
+          }}
+          onRefreshRooms={() => {
+            soundEngine.playClick();
+            onlineClientRef.current?.send({ type: 'lobby:list' });
+          }}
+          onLeaveRoom={() => {
+            soundEngine.playClick();
+            onlineClientRef.current?.send({ type: 'room:leave' });
+          }}
+          onUpdateSettings={(patch) => {
+            soundEngine.playClick();
+            onlineClientRef.current?.send({
+              type: 'room:update_settings',
+              ...patch,
+            });
+          }}
+          onSetReady={(ready) => {
+            soundEngine.playClick();
+            onlineClientRef.current?.send({
+              type: 'room:set_ready',
+              ready,
+            });
+          }}
+          onStartMatch={() => {
+            soundEngine.playClick();
+            soundEngine.unlock();
+            onlineClientRef.current?.send({ type: 'room:start' });
+          }}
+          onNavigate={(next) => {
+            soundEngine.playClick();
+            returnScreenAfterModalRef.current = 'online';
+            setScreen(next);
+          }}
+          onClose={() => {
+            soundEngine.playClick();
+            returnScreenAfterModalRef.current = 'menu';
+            if (playerModeRef.current === 'online') {
+              playerModeRef.current = '1p';
+              setPlayerMode('1p');
+              engineRef.current?.setPlayerMode('1p');
+            }
+            setScreen('menu');
+          }}
         />
       )}
 
@@ -1339,7 +1881,7 @@ export default function App() {
           onSelectClub={handleSelectClubForActiveSlot}
           onClose={() => {
             soundEngine.playClick();
-            setScreen('menu');
+            setScreen(returnScreenAfterModalRef.current);
           }}
         />
       )}
@@ -1363,7 +1905,7 @@ export default function App() {
           }
           onClose={() => {
             soundEngine.playClick();
-            setScreen('menu');
+            setScreen(returnScreenAfterModalRef.current);
           }}
         />
       )}
@@ -1400,6 +1942,7 @@ export default function App() {
           graphicsQuality={graphicsQuality}
           onChange={setAudioSettings}
           onPlayerModeChange={handleSelectPlayerMode}
+          onOpenOnlineLobby={openOnlineLobby}
           onGraphicsQualityChange={(nextQuality) => {
             soundEngine.playClick();
             setGraphicsQuality(nextQuality);
@@ -1439,7 +1982,11 @@ export default function App() {
               <>
                 <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-slate-400">
                   FIA Starting Gantry · {selectedEnv.name}
-                  {playerMode === '2p' ? ' · 2P NO AI' : ''}
+                  {playerMode === 'online' && onlineRoom
+                    ? ` · ONLINE ${onlineRoom.roomCode}`
+                    : playerMode === '2p'
+                      ? ' · 2P NO AI'
+                      : ''}
                 </div>
                 <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-900 px-5 py-3">
                   {[1, 2, 3, 4, 5].map((pod) => {
@@ -1462,7 +2009,9 @@ export default function App() {
                 <div className="text-[11px] text-slate-400">
                   {playerMode === '2p'
                     ? 'P1 hold W · P2 hold Arrow Up to launch · Esc to cancel'
-                    : 'Hold W / Arrow Up to launch on Lights Out · Esc to cancel'}
+                    : playerMode === 'online'
+                      ? 'Hold W / Arrow Up to launch on Lights Out!'
+                      : 'Hold W / Arrow Up to launch on Lights Out · Esc to cancel'}
                 </div>
               </>
             ) : (
@@ -1472,19 +2021,23 @@ export default function App() {
                     gameMode === 'speedboat' ? 'text-cyan-300' : 'text-amber-400'
                   }`}
                 >
-                  {gameMode === 'speedboat'
-                    ? `1v1 Boat Only Regatta · ${selectedEnv.name} · 400 KM/H`
-                    : `Starting Line · ${selectedEnv.name}${playerMode === '2p' ? ' · 2P NO AI' : ''}`}
+                  {playerMode === 'online' && onlineRoom
+                    ? `Online Match · Room ${onlineRoom.roomCode} · ${selectedEnv.name}`
+                    : gameMode === 'speedboat'
+                      ? `1v1 Boat Only Regatta · ${selectedEnv.name} · 400 KM/H`
+                      : `Starting Line · ${selectedEnv.name}${playerMode === '2p' ? ' · 2P NO AI' : ''}`}
                 </div>
                 <div className="font-display font-mono-tabular text-6xl font-bold leading-none text-white sm:text-7xl">
                   {countdownState.label}
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  {gameMode === 'speedboat'
-                    ? 'P1 hold W · P2 hold Arrow Up to launch · Esc to cancel'
-                    : playerMode === '2p'
-                      ? 'P1 hold W · P2 hold Arrow Up to sprint · Esc to cancel'
-                      : 'Hold W / Arrow Up to sprint off the line · Esc to cancel'}
+                  {playerMode === 'online'
+                    ? 'Hold W / Arrow Up to launch! Server race starting now.'
+                    : gameMode === 'speedboat'
+                      ? 'P1 hold W · P2 hold Arrow Up to launch · Esc to cancel'
+                      : playerMode === '2p'
+                        ? 'P1 hold W · P2 hold Arrow Up to sprint · Esc to cancel'
+                        : 'Hold W / Arrow Up to sprint off the line · Esc to cancel'}
                 </div>
               </>
             )}
@@ -1503,6 +2056,7 @@ export default function App() {
           quiz={quiz}
           quizP2={quizP2}
           isPaused={screen === 'paused'}
+          onlineRoomCode={onlineRoom?.roomCode ?? null}
           audioSettings={audioSettings}
           showTouchControls={showTouchControls}
           onToggleTouchControls={() => {
@@ -1528,8 +2082,26 @@ export default function App() {
           isUnlockedClubEquipped={
             Boolean(raceSummary.unlockedClub && selectedClub.id === raceSummary.unlockedClub.id)
           }
+          isOnlineRoomHost={Boolean(onlineRoom && onlineSelfId && onlineRoom.hostId === onlineSelfId)}
+          onlineRoomCode={onlineRoom?.roomCode ?? null}
           onEquipUnlockedClub={handleEquipUnlockedClub}
-          onPlayAgain={openPreRace}
+          onPlayAgain={() => {
+            if (raceSummary.playerMode === 'online') {
+              soundEngine.playClick();
+              const isHost = Boolean(
+                onlineRoom && onlineSelfId && onlineRoom.hostId === onlineSelfId
+              );
+              if (isHost) {
+                onlineClientRef.current?.send({ type: 'room:rematch' });
+              } else {
+                setRaceSummary(null);
+                engineRef.current?.setMode('showcase');
+                setScreen('online');
+              }
+              return;
+            }
+            openPreRace();
+          }}
           onMainMenu={returnToMainMenu}
         />
       )}

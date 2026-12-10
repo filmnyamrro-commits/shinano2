@@ -22,6 +22,11 @@ import { buildTrackAndEnvironment, TrackData } from './TrackAndEnvironmentBuilde
 import { createRiderTagTexture } from './textures';
 import { RaceEffects } from './RaceEffects';
 import { soundEngine } from '../audio/AudioEngine';
+import type {
+  OnlineFinishPayload,
+  OnlineRaceStatePayload,
+  OnlineRoomState,
+} from '../types/online';
 
 export type EngineMode = 'showcase' | 'prerace' | 'countdown' | 'racing' | 'paused' | 'finished';
 
@@ -98,6 +103,38 @@ interface OpponentRacer {
   wobbleTimer: number;
   surgeTimer: number;
   surgeCooldown: number;
+  finished: boolean;
+  finishTimeSeconds: number | null;
+}
+
+interface OnlineRemoteRacer {
+  id: string;
+  slot: number;
+  name: string;
+  shortCode: string;
+  club: FootballClub;
+  custom: CyclistCustomization;
+  rig: BikeAndCyclistRig;
+  tagSprite: THREE.Sprite;
+  tagTex: THREE.CanvasTexture;
+  distanceMeters: number;
+  targetDistanceMeters: number;
+  lateralOffset: number;
+  targetLateralOffset: number;
+  speedMps: number;
+  targetSpeedMps: number;
+  verticalY: number;
+  targetVerticalY: number;
+  verticalVel: number;
+  steerAngle: number;
+  targetSteerAngle: number;
+  leanAngle: number;
+  targetLeanAngle: number;
+  boostTimer: number;
+  meteorFlingTimer: number;
+  crashFlickTimer: number;
+  landingDip: number;
+  trailAccum: number;
   finished: boolean;
   finishTimeSeconds: number | null;
 }
@@ -257,6 +294,9 @@ export class RacingEngine {
 
   private players: [HumanRacerState, HumanRacerState];
   private opponents: OpponentRacer[] = [];
+  private onlineRemotes: Map<string, OnlineRemoteRacer> = new Map();
+  private onlineSelfId: string | null = null;
+  private onlineRemainingSeconds: number | null = null;
   private track: TrackData | null = null;
   private baseEnv: EnvironmentConfig;
   private currentEnv: EnvironmentConfig;
@@ -880,6 +920,10 @@ export class RacingEngine {
       this.currentEnv.id === 'night' ? 9.5 : this.currentEnv.id === 'stadium' ? 4.2 : 0;
     this.players[1].headLight.visible = headIntensity > 0 && nextPlayerMode === '2p';
 
+    if (nextPlayerMode !== 'online') {
+      this.clearOnlineRemotes();
+    }
+
     this.refreshPlayerTags();
     this.syncCameraAspects();
     this.resetRaceState();
@@ -985,8 +1029,359 @@ export class RacingEngine {
             : OPPONENT_PACES[idx % OPPONENT_PACES.length];
     });
 
+    // Rebuild online remote human racer rigs for the new mode
+    for (const remote of this.onlineRemotes.values()) {
+      remote.rig.root.remove(remote.tagSprite);
+      this.scene.remove(remote.rig.root);
+      remote.rig.dispose();
+
+      const nextRig = this.createVehicleRig(
+        remote.custom,
+        remote.club,
+        remote.custom.raceNumber || String(remote.slot)
+      );
+      remote.tagSprite.position.set(0, tagY, 0);
+      nextRig.root.add(remote.tagSprite);
+      nextRig.root.visible = this.mode !== 'showcase' && this.playerMode === 'online';
+      this.scene.add(nextRig.root);
+      remote.rig = nextRig;
+    }
+
     // Reload track with scaled distance / ocean course for current mode
     this.loadEnvironment(this.baseEnv);
+  }
+
+  public clearOnlineRemotes(): void {
+    for (const remote of this.onlineRemotes.values()) {
+      remote.rig.root.remove(remote.tagSprite);
+      this.scene.remove(remote.rig.root);
+      remote.tagTex.dispose();
+      remote.tagSprite.material.dispose();
+      remote.rig.dispose();
+    }
+    this.onlineRemotes.clear();
+    this.onlineSelfId = null;
+    this.onlineRemainingSeconds = null;
+  }
+
+  public configureOnlineRoom(room: OnlineRoomState, selfId: string): void {
+    this.onlineSelfId = selfId;
+    const clubMap = new Map(FOOTBALL_CLUBS.map((c) => [c.id, c]));
+    const activeIds = new Set(room.players.map((p) => p.id));
+
+    for (const [id, remote] of this.onlineRemotes.entries()) {
+      if (!activeIds.has(id) || id === selfId) {
+        remote.rig.root.remove(remote.tagSprite);
+        this.scene.remove(remote.rig.root);
+        remote.tagTex.dispose();
+        remote.tagSprite.material.dispose();
+        remote.rig.dispose();
+        this.onlineRemotes.delete(id);
+      }
+    }
+
+    const isHighSpeed = this.gameMode !== 'cycling';
+    const laneSpacing = isHighSpeed ? 3.2 : 1.65;
+    const count = room.players.length;
+    const tagY = this.gameMode === 'speedboat' ? 1.65 : this.gameMode === 'f1' ? 1.48 : 2.02;
+
+    room.players.forEach((rp, idx) => {
+      const centerOffset = (idx - (count - 1) / 2) * laneSpacing;
+      const startDist = isHighSpeed ? 5.5 : 4.0;
+
+      if (rp.id === selfId) {
+        if (room.phase === 'waiting' || room.phase === 'countdown') {
+          this.players[0].distanceMeters = startDist;
+          this.players[0].lateralOffset = centerOffset;
+          this.players[0].speedMps = 0;
+        }
+        return;
+      }
+
+      const club = clubMap.get(rp.clubId) ?? FOOTBALL_CLUBS[0];
+      const shortCode =
+        rp.name
+          .replace(/[^A-Za-z0-9]/g, '')
+          .slice(0, 4)
+          .toUpperCase() || club.shortCode;
+      const raceNumber = rp.customization.raceNumber || String(rp.slot);
+      const existing = this.onlineRemotes.get(rp.id);
+
+      if (existing) {
+        const identityChanged =
+          existing.club.id !== club.id ||
+          existing.name !== rp.name ||
+          existing.custom.bikeColor !== rp.customization.bikeColor ||
+          existing.custom.jerseyPrimary !== rp.customization.jerseyPrimary ||
+          existing.custom.frameStyle !== rp.customization.frameStyle;
+
+        existing.slot = rp.slot;
+        existing.name = rp.name;
+        existing.shortCode = shortCode;
+        existing.club = club;
+        existing.custom = rp.customization;
+
+        if (identityChanged) {
+          existing.rig.updateCustomization(rp.customization, club);
+          const nextTex = createRiderTagTexture(
+            shortCode,
+            club.primaryColor,
+            club.secondaryColor,
+            raceNumber
+          );
+          existing.tagTex.dispose();
+          existing.tagTex = nextTex;
+          const mat = existing.tagSprite.material as THREE.SpriteMaterial;
+          mat.map = nextTex;
+          mat.needsUpdate = true;
+        }
+
+        if (room.phase === 'waiting' || room.phase === 'countdown') {
+          existing.distanceMeters = startDist;
+          existing.targetDistanceMeters = startDist;
+          existing.lateralOffset = centerOffset;
+          existing.targetLateralOffset = centerOffset;
+          existing.speedMps = 0;
+          existing.targetSpeedMps = 0;
+          existing.verticalY = 0;
+          existing.targetVerticalY = 0;
+          existing.finished = false;
+          existing.finishTimeSeconds = null;
+        }
+        return;
+      }
+
+      const rig = this.createVehicleRig(rp.customization, club, raceNumber);
+      const tagTex = createRiderTagTexture(
+        shortCode,
+        club.primaryColor,
+        club.secondaryColor,
+        raceNumber
+      );
+      const tagMat = new THREE.SpriteMaterial({
+        map: tagTex,
+        transparent: true,
+        depthWrite: false,
+      });
+      const tagSprite = new THREE.Sprite(tagMat);
+      tagSprite.position.set(0, tagY, 0);
+      tagSprite.scale.set(0.95, 0.27, 1);
+      rig.root.add(tagSprite);
+      rig.root.visible = this.mode !== 'showcase' && this.playerMode === 'online';
+      this.scene.add(rig.root);
+
+      this.onlineRemotes.set(rp.id, {
+        id: rp.id,
+        slot: rp.slot,
+        name: rp.name,
+        shortCode,
+        club,
+        custom: rp.customization,
+        rig,
+        tagSprite,
+        tagTex,
+        distanceMeters: startDist,
+        targetDistanceMeters: startDist,
+        lateralOffset: centerOffset,
+        targetLateralOffset: centerOffset,
+        speedMps: 0,
+        targetSpeedMps: 0,
+        verticalY: 0,
+        targetVerticalY: 0,
+        verticalVel: 0,
+        steerAngle: 0,
+        targetSteerAngle: 0,
+        leanAngle: 0,
+        targetLeanAngle: 0,
+        boostTimer: 0,
+        meteorFlingTimer: 0,
+        crashFlickTimer: 0,
+        landingDip: 0,
+        trailAccum: 0,
+        finished: false,
+        finishTimeSeconds: null,
+      });
+    });
+  }
+
+  public applyOnlineRaceState(payload: OnlineRaceStatePayload): void {
+    if (this.playerMode !== 'online') return;
+    this.elapsedSeconds = payload.elapsedSeconds;
+    this.onlineRemainingSeconds = payload.remainingSeconds;
+    const isSpeedboat = this.gameMode === 'speedboat';
+    const isHighSpeed = this.gameMode !== 'cycling';
+
+    for (const snap of payload.racers) {
+      if (snap.id === this.onlineSelfId) {
+        const p1 = this.players[0];
+        const errDist = snap.distanceMeters - p1.distanceMeters;
+        if (Math.abs(errDist) > 14 || snap.meteorFlingTimer > 0 || snap.finished) {
+          p1.distanceMeters = snap.distanceMeters;
+        } else {
+          p1.distanceMeters += errDist * 0.28;
+        }
+
+        const errLat = snap.lateralOffset - p1.lateralOffset;
+        if (Math.abs(errLat) > 2.2) {
+          p1.lateralOffset = snap.lateralOffset;
+        } else {
+          p1.lateralOffset += errLat * 0.3;
+        }
+
+        p1.speedMps = THREE.MathUtils.lerp(p1.speedMps, snap.speedMps, 0.35);
+        if (Math.abs(snap.verticalY - p1.verticalY) > 0.85) {
+          p1.verticalY = snap.verticalY;
+          p1.verticalVel = snap.verticalVel;
+        }
+
+        // SFX & VFX cues on authoritative server transitions
+        if (snap.boostTimer > p1.boostTimer + 0.45 && this.mode === 'racing') {
+          soundEngine.playTurboBoost();
+          if (this.track) {
+            const t = THREE.MathUtils.clamp(p1.distanceMeters / this.track.totalLength, 0, 1);
+            this.track.sampleAtProgress(t, _pos, _tan);
+            const yaw = Math.atan2(_tan.x, _tan.z);
+            this.effects.emitBoostBurst(
+              p1.rig.root.position.x,
+              p1.rig.root.position.y,
+              p1.rig.root.position.z,
+              _tan.x,
+              _tan.y,
+              _tan.z,
+              yaw,
+              isHighSpeed
+            );
+          }
+        }
+
+        if (snap.obstaclesHit > p1.obstaclesHit && this.mode === 'racing') {
+          p1.shakeTimer = Math.max(p1.shakeTimer, 0.38);
+          p1.shakeIntensity = Math.max(p1.shakeIntensity, isHighSpeed ? 0.3 : 0.22);
+          p1.wobbleTimer = Math.max(p1.wobbleTimer, 0.55);
+          this.effects.emitCrashSparks(
+            p1.rig.root.position.x,
+            p1.rig.root.position.y,
+            p1.rig.root.position.z
+          );
+          soundEngine.playObstacleHit();
+        }
+
+        if (snap.meteorPhase === 'incoming' && p1.meteorPhase !== 'incoming') {
+          if (isSpeedboat) {
+            soundEngine.playTsunamiWarning();
+          } else {
+            soundEngine.playMeteorWarning();
+          }
+        } else if (snap.meteorPhase === 'shockwave' && p1.meteorPhase !== 'shockwave') {
+          p1.shakeTimer = 0.65;
+          p1.shakeIntensity = 0.48;
+          p1.wobbleTimer = Math.max(p1.wobbleTimer, 0.85);
+          if (isSpeedboat) {
+            soundEngine.playTsunamiImpact();
+            this.effects.emitTsunamiImpact(
+              p1.rig.root.position.x,
+              p1.rig.root.position.y,
+              p1.rig.root.position.z
+            );
+          } else {
+            soundEngine.playMeteorImpact();
+            this.effects.emitMeteorImpact(
+              p1.rig.root.position.x,
+              p1.rig.root.position.y,
+              p1.rig.root.position.z
+            );
+          }
+        } else if (
+          (snap.obstacleAlert === 'tsunami_canceled' || snap.obstacleAlert === 'meteor_canceled') &&
+          snap.obstacleAlert !== p1.obstacleAlert
+        ) {
+          if (isSpeedboat) {
+            soundEngine.playTsunamiCancel();
+            this.effects.emitTsunamiCancel(
+              p1.rig.root.position.x,
+              p1.rig.root.position.y,
+              p1.rig.root.position.z,
+              p1.rig.root.rotation.y
+            );
+          } else {
+            soundEngine.playMeteorCancel();
+            this.effects.emitMeteorCancel(
+              p1.rig.root.position.x,
+              p1.rig.root.position.y,
+              p1.rig.root.position.z,
+              p1.rig.root.rotation.y
+            );
+          }
+        }
+
+        p1.boostTimer = snap.boostTimer;
+        p1.penaltyTimer = snap.penaltyTimer;
+        p1.isDrafting = snap.isDrafting;
+        p1.meteorPhase = snap.meteorPhase;
+        p1.meteorTimer = snap.meteorTimer;
+        p1.meteorDuration = snap.meteorDuration;
+        p1.meteorImpactDist = snap.meteorImpactDist;
+        p1.meteorImpactLat = snap.meteorImpactLat;
+        p1.meteorShockwaveTimer = snap.meteorShockwaveTimer;
+        p1.meteorFlingTimer = snap.meteorFlingTimer;
+        p1.obstaclesHit = snap.obstaclesHit;
+        p1.obstaclesCleared = snap.obstaclesCleared;
+        p1.topSpeedKmh = Math.max(p1.topSpeedKmh, snap.topSpeedKmh);
+        p1.finished = snap.finished;
+        p1.finishTimeSeconds = snap.finishTimeSeconds;
+        if (snap.obstacleAlertTimer > 0 && snap.obstacleAlert) {
+          p1.obstacleAlert = snap.obstacleAlert;
+          p1.obstacleAlertTimer = snap.obstacleAlertTimer;
+        }
+      } else {
+        const remote = this.onlineRemotes.get(snap.id);
+        if (remote) {
+          remote.targetDistanceMeters = snap.distanceMeters;
+          remote.targetLateralOffset = snap.lateralOffset;
+          remote.targetSpeedMps = snap.speedMps;
+          remote.targetVerticalY = snap.verticalY;
+          remote.verticalVel = snap.verticalVel;
+          remote.targetSteerAngle = snap.steerAngle;
+          remote.targetLeanAngle = snap.leanAngle;
+          remote.boostTimer = snap.boostTimer;
+          remote.meteorFlingTimer = snap.meteorFlingTimer;
+          remote.crashFlickTimer = snap.crashFlickTimer;
+          remote.finished = snap.finished;
+          remote.finishTimeSeconds = snap.finishTimeSeconds;
+        }
+      }
+    }
+  }
+
+  public applyOnlineFinish(payload: OnlineFinishPayload): void {
+    if (this.finishTriggered) return;
+    this.finishTriggered = true;
+    this.mode = 'finished';
+    this.winnerSlot = 1;
+    this.elapsedSeconds = payload.elapsedSeconds;
+
+    this.players.forEach((p) => {
+      p.boostTimer = 0;
+      p.penaltyTimer = 0;
+      p.meteorPhase = 'none';
+      p.meteorFlingTimer = 0;
+      p.meteorGroup.visible = false;
+      p.meteorTargetMesh.visible = false;
+      p.tsunamiGroup.visible = false;
+      p.tsunamiTargetMesh.visible = false;
+    });
+
+    if (payload.completed) {
+      const winnerId = payload.standings[0]?.id;
+      const remoteWinner = winnerId ? this.onlineRemotes.get(winnerId) : undefined;
+      const pos = remoteWinner ? remoteWinner.rig.root.position : this.players[0].rig.root.position;
+      const club = remoteWinner ? remoteWinner.club : this.players[0].club;
+      this.effects.emitFinishConfetti(pos.x, pos.y, pos.z, club.primaryColor, club.secondaryColor);
+      soundEngine.playFinishCelebration();
+    }
+
+    soundEngine.setRacingLoopActive(false);
+    this.syncCameraAspects();
   }
 
   private initOpponents(playerClub: FootballClub): void {
@@ -1143,6 +1538,7 @@ export class RacingEngine {
     const isHighSpeed = isF1 || isSpeedboat;
     const is2P = this.playerMode === '2p';
     this.elapsedSeconds = 0;
+    this.onlineRemainingSeconds = null;
     this.finishTriggered = false;
     this.winnerSlot = 1;
     this.track?.resetObstacles();
@@ -1151,7 +1547,9 @@ export class RacingEngine {
 
     this.players.forEach((p, idx) => {
       p.distanceMeters = isHighSpeed ? 5.5 : 4;
-      p.lateralOffset = is2P ? (idx === 0 ? (isHighSpeed ? -2.4 : -1.35) : isHighSpeed ? 2.4 : 1.35) : 0;
+      if (this.playerMode !== 'online' || idx !== 0 || this.onlineRemotes.size === 0) {
+        p.lateralOffset = is2P ? (idx === 0 ? (isHighSpeed ? -2.4 : -1.35) : isHighSpeed ? 2.4 : 1.35) : 0;
+      }
       p.lateralVel = 0;
       p.speedMps = 0;
       p.prevSpeedMps = 0;
@@ -1516,7 +1914,7 @@ export class RacingEngine {
         }
       }
 
-      if (p.meteorTimer <= 0) {
+      if (p.meteorTimer <= 0 && this.playerMode !== 'online') {
         this.executeMeteorImpact(p);
       }
     } else if (p.meteorPhase === 'shockwave') {
@@ -1745,6 +2143,18 @@ export class RacingEngine {
           ) {
             isDrafting = true;
           }
+        } else if (this.playerMode === 'online') {
+          for (const remote of this.onlineRemotes.values()) {
+            const ahead = remote.distanceMeters - p.distanceMeters;
+            if (
+              ahead > draftMin &&
+              ahead < draftMax &&
+              Math.abs(remote.lateralOffset - p.lateralOffset) < draftLat
+            ) {
+              isDrafting = true;
+              break;
+            }
+          }
         } else if (this.playerMode === '1p') {
           for (let i = 0; i < this.opponents.length; i++) {
             const opp = this.opponents[i];
@@ -1966,6 +2376,22 @@ export class RacingEngine {
             }
           }
         }
+      } else if (this.playerMode === 'online') {
+        for (const remote of this.onlineRemotes.values()) {
+          const dDist = p.distanceMeters - remote.distanceMeters;
+          const dLat = p.lateralOffset - remote.lateralOffset;
+          if (
+            Math.abs(dDist) < oppSepDist &&
+            Math.abs(dLat) < oppSepLat &&
+            Math.abs(p.verticalY - remote.verticalY) < 0.65
+          ) {
+            const pushSign = dLat >= 0 ? 1 : -1;
+            const overlap = oppSepLat - Math.abs(dLat);
+            p.lateralOffset += pushSign * overlap * 0.45;
+            p.wobbleTimer = Math.max(p.wobbleTimer, 0.2);
+            p.speedMps *= 0.99;
+          }
+        }
       }
 
       // Track / Buoy Lane boundary collision
@@ -2105,41 +2531,54 @@ export class RacingEngine {
     const totalLen = this.track.totalLength;
     const finishDist = totalLen * 0.992;
 
-    if (!this.finishTriggered) {
-      this.elapsedSeconds += dt;
-
-      if (this.elapsedSeconds >= this.currentEnv.timeLimitSeconds) {
-        this.triggerFinish(false);
-        return;
+    if (this.playerMode === 'online') {
+      // Server owns match clock & finish authority in online mode
+      if (!this.finishTriggered) {
+        this.elapsedSeconds += dt;
       }
-    }
-
-    if (this.playerMode === '2p') {
-      this.updateHumanPhysics(this.players[0], this.players[1], dt);
-      this.updateHumanPhysics(this.players[1], this.players[0], dt);
-      this.resolveHumanPairCollision();
-    } else {
       this.updateHumanPhysics(this.players[0], null, dt);
-      this.updateOpponents(dt);
-    }
-
-    if (!this.finishTriggered) {
+      this.updateOnlineRemotes(dt);
       const p1 = this.players[0];
-      const p2 = this.players[1];
-      const p1Done = p1.distanceMeters >= finishDist;
-      const p2Done = this.playerMode === '2p' && p2.distanceMeters >= finishDist;
+      if (!this.finishTriggered && p1.distanceMeters >= finishDist) {
+        p1.distanceMeters = Math.min(p1.distanceMeters, totalLen);
+      }
+    } else {
+      if (!this.finishTriggered) {
+        this.elapsedSeconds += dt;
 
-      if (p1Done || p2Done) {
-        if (p1Done) {
-          p1.finished = true;
-          p1.finishTimeSeconds = this.elapsedSeconds;
+        if (this.elapsedSeconds >= this.currentEnv.timeLimitSeconds) {
+          this.triggerFinish(false);
+          return;
         }
-        if (p2Done) {
-          p2.finished = true;
-          p2.finishTimeSeconds = this.elapsedSeconds;
+      }
+
+      if (this.playerMode === '2p') {
+        this.updateHumanPhysics(this.players[0], this.players[1], dt);
+        this.updateHumanPhysics(this.players[1], this.players[0], dt);
+        this.resolveHumanPairCollision();
+      } else {
+        this.updateHumanPhysics(this.players[0], null, dt);
+        this.updateOpponents(dt);
+      }
+
+      if (!this.finishTriggered) {
+        const p1 = this.players[0];
+        const p2 = this.players[1];
+        const p1Done = p1.distanceMeters >= finishDist;
+        const p2Done = this.playerMode === '2p' && p2.distanceMeters >= finishDist;
+
+        if (p1Done || p2Done) {
+          if (p1Done) {
+            p1.finished = true;
+            p1.finishTimeSeconds = this.elapsedSeconds;
+          }
+          if (p2Done) {
+            p2.finished = true;
+            p2.finishTimeSeconds = this.elapsedSeconds;
+          }
+          this.winnerSlot = p1Done ? 1 : 2;
+          this.triggerFinish(true);
         }
-        this.winnerSlot = p1Done ? 1 : 2;
-        this.triggerFinish(true);
       }
     }
 
@@ -2462,6 +2901,120 @@ export class RacingEngine {
     }
   }
 
+  private updateOnlineRemotes(dt: number): void {
+    const totalLen = this.track ? this.track.totalLength : 1200;
+    for (const remote of this.onlineRemotes.values()) {
+      if (!remote.finished && this.mode === 'racing') {
+        remote.targetDistanceMeters = Math.min(
+          totalLen,
+          remote.targetDistanceMeters + remote.targetSpeedMps * dt
+        );
+      }
+      remote.distanceMeters = THREE.MathUtils.damp(
+        remote.distanceMeters,
+        remote.targetDistanceMeters,
+        14,
+        dt
+      );
+      remote.lateralOffset = THREE.MathUtils.damp(
+        remote.lateralOffset,
+        remote.targetLateralOffset,
+        14,
+        dt
+      );
+      remote.speedMps = THREE.MathUtils.damp(remote.speedMps, remote.targetSpeedMps, 12, dt);
+      remote.verticalY = THREE.MathUtils.damp(remote.verticalY, remote.targetVerticalY, 16, dt);
+      remote.steerAngle = THREE.MathUtils.damp(remote.steerAngle, remote.targetSteerAngle, 12, dt);
+      remote.leanAngle = THREE.MathUtils.damp(remote.leanAngle, remote.targetLeanAngle, 12, dt);
+
+      if (this.track && this.gameMode === 'speedboat' && remote.verticalY <= 0.15 && remote.speedMps > 16) {
+        remote.trailAccum += dt;
+        if (remote.trailAccum >= 0.065) {
+          remote.trailAccum = 0;
+          const rx = remote.rig.root.position.x;
+          const ry = remote.rig.root.position.y;
+          const rz = remote.rig.root.position.z;
+          this.effects.spawnPuff(
+            rx + (Math.random() - 0.5) * 0.7,
+            ry + 0.18,
+            rz + (Math.random() - 0.5) * 0.7,
+            (Math.random() - 0.5) * 2.0,
+            1.1 + Math.random() * 1.1,
+            (Math.random() - 0.5) * 2.0,
+            remote.boostTimer > 0 ? 0x22d3ee : 0xf0f9ff,
+            0.34,
+            1.2,
+            0.38
+          );
+        }
+      }
+    }
+  }
+
+  private placeOnlineRemotesOnTrack(dt: number): void {
+    if (!this.track) return;
+    const totalLen = this.track.totalLength;
+    const showRemotes = this.mode !== 'showcase' && this.playerMode === 'online';
+
+    for (const remote of this.onlineRemotes.values()) {
+      remote.rig.root.visible = showRemotes;
+      if (!showRemotes) continue;
+
+      const t = THREE.MathUtils.clamp(remote.distanceMeters / totalLen, 0, 1);
+      this.track.sampleAtProgress(t, _oppPos, _oppTan);
+      _oppRight.crossVectors(_up, _oppTan).normalize();
+
+      const rx = _oppPos.x + _oppRight.x * remote.lateralOffset;
+      const rz = _oppPos.z + _oppRight.z * remote.lateralOffset;
+      let waveY = 0;
+      let wavePitch = 0;
+      let waveRoll = 0;
+      if (this.gameMode === 'speedboat') {
+        waveY =
+          this.track.sampleWaveAt(rx, rz, _waveGrad) * Math.max(0.15, 1 - remote.verticalY * 0.35);
+        const fwdSlope = _waveGrad.dx * _oppTan.x + _waveGrad.dz * _oppTan.z;
+        const latSlope = _waveGrad.dx * _oppRight.x + _waveGrad.dz * _oppRight.z;
+        wavePitch = THREE.MathUtils.clamp(-Math.atan(fwdSlope) * 0.8, -0.14, 0.14);
+        waveRoll = THREE.MathUtils.clamp(Math.atan(latSlope) * 0.55, -0.12, 0.12);
+      }
+
+      remote.rig.root.position.set(
+        rx,
+        _oppPos.y + waveY + Math.max(0, remote.verticalY) - remote.landingDip,
+        rz
+      );
+
+      const headingYaw = Math.atan2(_oppTan.x, _oppTan.z) + remote.steerAngle * 0.25;
+      const isFlingingBack = remote.meteorFlingTimer > 0;
+      const airPitch = isFlingingBack
+        ? -0.34 - Math.sin(this.elapsedSeconds * 11) * 0.12
+        : remote.verticalY > 0.02
+          ? -THREE.MathUtils.clamp(remote.verticalVel * 0.055, -0.25, 0.28)
+          : 0;
+      const slopePitch =
+        -Math.asin(THREE.MathUtils.clamp(_oppTan.y, -0.5, 0.5)) + airPitch + wavePitch;
+      remote.rig.root.rotation.set(slopePitch, headingYaw, waveRoll, 'YXZ');
+
+      const distToCam = remote.rig.root.position.distanceTo(this.players[0].camera.position);
+      const tagMat = remote.tagSprite.material as THREE.SpriteMaterial;
+      tagMat.opacity =
+        distToCam > 95 ? 0 : THREE.MathUtils.clamp(1 - (distToCam - 45) / 50, 0.35, 0.98);
+      remote.tagSprite.visible = distToCam < 95;
+
+      if (dt > 0) {
+        remote.rig.updateAnimation({
+          dt,
+          speedMps: remote.speedMps,
+          steerAngle: remote.steerAngle,
+          leanAngle: remote.leanAngle,
+          isAccelerating: remote.speedMps > 2 && !remote.finished && this.mode === 'racing',
+          isBoosting: remote.boostTimer > 0,
+          verticalY: Math.max(0, remote.verticalY),
+        });
+      }
+    }
+  }
+
   private getHumanDisplayInfo(p: HumanRacerState): { name: string; shortCode: string } {
     const customName = p.custom.playerName.trim();
     const fallbackName = this.playerMode === '2p' ? `Player ${p.slot}` : p.club.name;
@@ -2486,7 +3039,7 @@ export class RacingEngine {
       const clampedDist = Math.min(p.distanceMeters, finishDist);
       const { name, shortCode } = this.getHumanDisplayInfo(p);
       return {
-        id: `player-${p.slot}`,
+        id: this.playerMode === 'online' && this.onlineSelfId ? this.onlineSelfId : `player-${p.slot}`,
         name,
         shortCode,
         primaryColor: p.club.primaryColor,
@@ -2504,26 +3057,47 @@ export class RacingEngine {
     const raw =
       this.playerMode === '2p'
         ? [buildHumanRaw(this.players[0]), buildHumanRaw(this.players[1])]
-        : [
-            buildHumanRaw(this.players[0]),
-            ...this.opponents.map((opp) => {
-              const oppDist = Math.min(opp.distanceMeters, finishDist);
-              return {
-                id: opp.id,
-                name: opp.club.name,
-                shortCode: opp.club.shortCode,
-                primaryColor: opp.club.primaryColor,
-                secondaryColor: opp.club.secondaryColor,
-                isPlayer: false,
-                playerSlot: undefined,
-                distanceMeters: oppDist,
-                progressRatio: THREE.MathUtils.clamp(oppDist / finishDist, 0, 1),
-                finished: opp.finished,
-                finishTimeSeconds: opp.finishTimeSeconds,
-                speedMps: opp.speedMps || opp.baseCruiseMps,
-              };
-            }),
-          ];
+        : this.playerMode === 'online'
+          ? [
+              buildHumanRaw(this.players[0]),
+              ...Array.from(this.onlineRemotes.values()).map((remote) => {
+                const remoteDist = Math.min(remote.distanceMeters, finishDist);
+                return {
+                  id: remote.id,
+                  name: remote.name,
+                  shortCode: remote.shortCode,
+                  primaryColor: remote.club.primaryColor,
+                  secondaryColor: remote.club.secondaryColor,
+                  isPlayer: false,
+                  playerSlot: undefined,
+                  distanceMeters: remoteDist,
+                  progressRatio: THREE.MathUtils.clamp(remoteDist / finishDist, 0, 1),
+                  finished: remote.finished,
+                  finishTimeSeconds: remote.finishTimeSeconds,
+                  speedMps: remote.speedMps,
+                };
+              }),
+            ]
+          : [
+              buildHumanRaw(this.players[0]),
+              ...this.opponents.map((opp) => {
+                const oppDist = Math.min(opp.distanceMeters, finishDist);
+                return {
+                  id: opp.id,
+                  name: opp.club.name,
+                  shortCode: opp.club.shortCode,
+                  primaryColor: opp.club.primaryColor,
+                  secondaryColor: opp.club.secondaryColor,
+                  isPlayer: false,
+                  playerSlot: undefined,
+                  distanceMeters: oppDist,
+                  progressRatio: THREE.MathUtils.clamp(oppDist / finishDist, 0, 1),
+                  finished: opp.finished,
+                  finishTimeSeconds: opp.finishTimeSeconds,
+                  speedMps: opp.speedMps || opp.baseCruiseMps,
+                };
+              }),
+            ];
 
     raw.sort((a, b) => {
       if (a.finished && b.finished) {
@@ -2826,6 +3400,7 @@ export class RacingEngine {
       this.updatePhysics(dt);
       this.placeHumansOnTrack(dt);
       this.placeOpponentsOnTrack(dt);
+      this.placeOnlineRemotesOnTrack(dt);
       this.track?.updateFans(this.elapsedSeconds, p1.distanceMeters, p2DistArg);
       this.track?.updateEnvironment(dt);
       this.updateWindStreaks(dt);
@@ -2845,13 +3420,17 @@ export class RacingEngine {
         const p1Clamped = Math.min(p1.distanceMeters, finishDist);
         const p2Clamped = Math.min(p2.distanceMeters, finishDist);
         const { position, p2Position, standings } = this.computeStandings();
+        const remainingSeconds =
+          this.playerMode === 'online' && this.onlineRemainingSeconds !== null
+            ? this.onlineRemainingSeconds
+            : Math.max(0, this.currentEnv.timeLimitSeconds - this.elapsedSeconds);
         this.callbacks.onTelemetry({
           playerMode: this.playerMode,
           speedKmh: Math.round(p1.speedMps * 3.6),
           distanceMeters: Math.round(p1Clamped),
           totalDistanceMeters: Math.round(finishDist),
           elapsedSeconds: this.elapsedSeconds,
-          remainingSeconds: Math.max(0, this.currentEnv.timeLimitSeconds - this.elapsedSeconds),
+          remainingSeconds,
           boostRemaining: p1.boostTimer,
           penaltyRemaining: p1.penaltyTimer,
           meteorFlingRemaining: p1.meteorFlingTimer,
@@ -2888,6 +3467,7 @@ export class RacingEngine {
     } else if (this.mode === 'prerace' || this.mode === 'countdown') {
       this.placeHumansOnTrack(0);
       this.placeOpponentsOnTrack(0);
+      this.placeOnlineRemotesOnTrack(0);
       this.track?.updateFans(now * 0.001, p1.distanceMeters, p2DistArg);
       this.track?.updateEnvironment(dt);
       this.effects.update(
@@ -2901,6 +3481,7 @@ export class RacingEngine {
     } else if (this.mode === 'showcase') {
       this.placeHumansOnTrack(dt);
       this.placeOpponentsOnTrack(0);
+      this.placeOnlineRemotesOnTrack(0);
       this.track?.updateFans(this.showcaseOrbitAngle * 2.2, p1.distanceMeters);
       this.track?.updateEnvironment(dt);
       this.updateWindStreaks(dt);
@@ -2916,6 +3497,7 @@ export class RacingEngine {
       this.updatePhysics(dt);
       this.placeHumansOnTrack(dt);
       this.placeOpponentsOnTrack(dt);
+      this.placeOnlineRemotesOnTrack(dt);
       this.track?.updateFans(
         this.showcaseOrbitAngle * 2.2 + this.elapsedSeconds,
         p1.distanceMeters,
@@ -3020,6 +3602,7 @@ export class RacingEngine {
       opp.rig.dispose();
     }
     this.opponents = [];
+    this.clearOnlineRemotes();
     if (this.track) {
       this.track.dispose();
     }

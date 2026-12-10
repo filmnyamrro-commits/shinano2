@@ -5,6 +5,7 @@ import {
   BookOpen,
   Bot,
   Flag,
+  Globe,
   MapPin,
   Palette,
   Play,
@@ -32,9 +33,11 @@ interface MainMenuProps {
   p2Club: FootballClub;
   selectedEnv: EnvironmentConfig;
   audioSettings: AudioSettings;
+  onlinePlayersCount?: number;
   onSelectGameMode: (mode: GameMode) => void;
   onSelectPlayerMode: (mode: PlayerMode) => void;
   onStartRace: () => void;
+  onOpenOnlineLobby: () => void;
   onNavigate: (screen: ScreenState) => void;
   onToggleMute: () => void;
 }
@@ -46,9 +49,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   p2Club,
   selectedEnv,
   audioSettings,
+  onlinePlayersCount = 0,
   onSelectGameMode,
   onSelectPlayerMode,
   onStartRace,
+  onOpenOnlineLobby,
   onNavigate,
   onToggleMute,
 }) => {
@@ -179,6 +184,20 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </span>
           <span className="font-mono-tabular text-xs font-bold opacity-90">
             {displayDistance}M
+          </span>
+        </button>
+
+        {/* Online Multiplayer Entry Point (Real Users) */}
+        <button
+          onClick={onOpenOnlineLobby}
+          className="pointer-events-auto flex h-12 items-center justify-between rounded-xl border border-emerald-400/50 bg-emerald-950/85 px-4 text-left text-emerald-100 shadow-lg transition-colors hover:border-emerald-300 hover:bg-emerald-900/90"
+        >
+          <span className="flex items-center gap-2.5 text-sm font-bold tracking-wide">
+            <Globe className="h-4 w-4 text-emerald-400 shrink-0" />
+            <span>ONLINE MULTIPLAYER</span>
+          </span>
+          <span className="font-mono-tabular text-[11px] font-semibold text-emerald-300">
+            {onlinePlayersCount > 0 ? `${onlinePlayersCount} ONLINE` : '2–4 PLAYERS'}
           </span>
         </button>
 

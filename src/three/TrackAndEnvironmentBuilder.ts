@@ -11,8 +11,13 @@ import {
   createSkyDomeTexture,
   createWaterCourseTexture,
 } from './textures';
+import {
+  generateObstacleSpecs,
+  generateTrackControlPoints,
+  TrackObstacleType,
+} from '../shared/trackLayout';
 
-export type TrackObstacleType = 'cone' | 'barrier' | 'puddle' | 'rock' | 'log' | 'ramp';
+export type { TrackObstacleType };
 
 export interface TrackObstacleInstance {
   id: number;
@@ -206,82 +211,7 @@ function generateTrackPoints(
   isF1: boolean,
   isSpeedboat: boolean
 ): THREE.Vector3[] {
-  const isHighSpeed = isF1 || isSpeedboat;
-  const numControl = isHighSpeed ? 48 : 28;
-  const pts: THREE.Vector3[] = [];
-  const stepZ = env.trackLengthMeters / (numControl - 1);
-  const latScale = isHighSpeed ? 1.25 : 1.0;
-  const waveCycles = isHighSpeed ? 1.55 : 1.0;
-  const isWaterCourse = isSpeedboat || env.id === 'ocean';
-
-  for (let i = 0; i < numControl; i++) {
-    const z = i * stepZ;
-    const u = i / (numControl - 1);
-
-    let x = 0;
-    let y = 0;
-
-    if (isWaterCourse) {
-      // Sweeping open-ocean offshore raceway at sea level (live 3D swells provided by ocean wave shader)
-      x =
-        (Math.sin(u * Math.PI * 3.8 * waveCycles) * 32 +
-          Math.sin(u * Math.PI * 1.6 * waveCycles) * 14) *
-        latScale;
-      y = 0;
-    } else if (env.id === 'city') {
-      // Sweeping urban boulevard S-curves & gentle overpasses
-      x = (Math.sin(u * Math.PI * 4.0 * waveCycles) * 28 + Math.sin(u * Math.PI * 1.5 * waveCycles) * 14) * latScale;
-      y = Math.sin(u * Math.PI * 3.0 * waveCycles) * 2.8 + u * (isF1 ? 10 : 6);
-    } else if (env.id === 'mountain') {
-      // Winding mountain climb with elevation gain and fast switchbacks
-      x = Math.sin(u * Math.PI * 5.2 * waveCycles) * 44 * latScale;
-      y = u * (isF1 ? 68 : 48) + Math.sin(u * Math.PI * 6 * waveCycles) * 3.5;
-    } else if (env.id === 'forest') {
-      // Flowing woodland curves & rolling hills
-      x = (Math.sin(u * Math.PI * 4.5 * waveCycles) * 34 + Math.cos(u * Math.PI * 2.2 * waveCycles) * 12) * latScale;
-      y = Math.sin(u * Math.PI * 5.0 * waveCycles) * 5.2 + u * (isF1 ? 18 : 12);
-    } else if (env.id === 'countryside') {
-      // Gentle scenic valley rollers
-      x = Math.sin(u * Math.PI * 3.2 * waveCycles) * 32 * latScale;
-      y = Math.sin(u * Math.PI * 4.0 * waveCycles) * 4.4 + u * (isF1 ? 14 : 8);
-    } else if (env.id === 'desert') {
-      // Sweeping red-rock canyon switchbacks & desert rises
-      x = (Math.sin(u * Math.PI * 4.6 * waveCycles) * 38 + Math.sin(u * Math.PI * 2.0 * waveCycles) * 10) * latScale;
-      y = u * (isF1 ? 24 : 16) + Math.sin(u * Math.PI * 5.5 * waveCycles) * 4.8;
-    } else if (env.id === 'coastal') {
-      // Flowing oceanfront cliffside highway (stay clear of ocean water on right)
-      x = Math.sin(u * Math.PI * 3.6 * waveCycles) * 30 * (isF1 ? 1.08 : 1.0) - (isF1 ? 10 : 0);
-      y = Math.max(0, Math.sin(u * Math.PI * 4.2 * waveCycles) * 3.5 + u * (isF1 ? 16 : 11));
-    } else if (env.id === 'snow') {
-      // Challenging alpine glacier climb
-      x = Math.sin(u * Math.PI * 5.0 * waveCycles) * 42 * latScale;
-      y = u * (isF1 ? 56 : 40) + Math.sin(u * Math.PI * 5.0 * waveCycles) * 4.2;
-    } else if (env.id === 'night') {
-      // Fast neon harbor bayfront highway with bridge swell
-      x = Math.sin(u * Math.PI * 3.8 * waveCycles) * 28 * (isF1 ? 1.08 : 1.0) - (isF1 ? 10 : 0);
-      y = Math.max(0, Math.sin(u * Math.PI * 2.0 * waveCycles) * 4.2 + u * (isF1 ? 9 : 5.5));
-    } else {
-      // Stadium championship circuit: wide sweeping oval-S curves, smooth speed
-      x = Math.sin(u * Math.PI * 3.5 * waveCycles) * 24 * latScale;
-      y = Math.sin(u * Math.PI * 2.0 * waveCycles) * 1.8;
-    }
-
-    // Keep start straight and flat for clean launch
-    if (i <= 2) {
-      x *= i * 0.2;
-      y *= i * 0.25;
-    }
-    // Smooth final finish straight
-    if (i >= numControl - 3) {
-      const fade = (numControl - 1 - i) / 3;
-      x = pts[pts.length - 1]?.x ?? x;
-      y += fade * 0.2;
-    }
-
-    pts.push(new THREE.Vector3(x, y, z));
-  }
-
-  return pts;
+  return generateTrackControlPoints(env, isF1, isSpeedboat);
 }
 
 export function buildTrackAndEnvironment(
@@ -2560,103 +2490,38 @@ export function buildTrackAndEnvironment(
     return g;
   };
 
-  const envPools: Record<EnvironmentConfig['id'], TrackObstacleType[]> = {
-    city: ['cone', 'barrier', 'puddle', 'cone', 'ramp', 'barrier'],
-    mountain: ['rock', 'puddle', 'barrier', 'ramp', 'rock', 'cone'],
-    forest: ['log', 'puddle', 'cone', 'ramp', 'log', 'puddle'],
-    countryside: ['log', 'puddle', 'barrier', 'ramp', 'cone', 'log'],
-    stadium: ['cone', 'barrier', 'ramp', 'cone', 'puddle', 'barrier'],
-    desert: ['rock', 'ramp', 'barrier', 'cone', 'rock', 'puddle'],
-    coastal: ['puddle', 'cone', 'ramp', 'barrier', 'rock', 'puddle'],
-    ocean: ['cone', 'barrier', 'puddle', 'ramp', 'rock', 'log'],
-    snow: ['puddle', 'rock', 'barrier', 'ramp', 'cone', 'rock'],
-    night: ['cone', 'barrier', 'puddle', 'ramp', 'barrier', 'cone'],
-  };
-  const pool = isWaterTrack ? envPools.ocean : envPools[env.id];
-  const laneOffsets = isHighSpeed
-    ? [-6.6, 0.0, 6.6, -3.5, 3.5, -5.8, 5.8]
-    : [-2.9, 0.0, 2.9, -1.6, 1.6, -2.7, 2.7];
-
-  let obsId = 0;
-  const obsSpacing = isHighSpeed ? 68 : 42;
-  for (let dist = isHighSpeed ? 110 : 72; dist < totalLength - 65; dist += obsSpacing) {
-    const idx = obsId++;
-    const type = pool[idx % pool.length];
-    const lat = laneOffsets[(idx * 3 + env.id.length) % laneOffsets.length];
-
-    const t = THREE.MathUtils.clamp(dist / totalLength, 0, 1);
+  const obstacleSpecs = generateObstacleSpecs(env, gameMode, totalLength);
+  for (const spec of obstacleSpecs) {
+    const t = THREE.MathUtils.clamp(spec.distanceMeters / totalLength, 0, 1);
     const oPos = curve.getPointAt(t);
     const oTan = curve.getTangentAt(t).normalize();
     const oRight = new THREE.Vector3().crossVectors(up, oTan).normalize();
     const rotY = Math.atan2(oTan.x, oTan.z);
 
-    const mesh = createObstacleMesh(type);
+    const mesh = createObstacleMesh(spec.type);
     const worldPos = new THREE.Vector3(
-      oPos.x + oRight.x * lat,
+      oPos.x + oRight.x * spec.lateralOffset,
       oPos.y + 0.02,
-      oPos.z + oRight.z * lat
+      oPos.z + oRight.z * spec.lateralOffset
     );
     mesh.position.copy(worldPos);
     mesh.rotation.y = rotY;
     group.add(mesh);
 
-    const dims: Record<TrackObstacleType, { hw: number; hl: number; ch: number }> = {
-      cone: { hw: 0.92, hl: 0.45, ch: 0.65 },
-      barrier: { hw: 1.22, hl: 0.42, ch: 0.85 },
-      puddle: { hw: 1.55, hl: 1.95, ch: 0.16 },
-      rock: { hw: 0.95, hl: 0.72, ch: 0.72 },
-      log: { hw: 1.25, hl: 0.45, ch: 0.55 },
-      ramp: { hw: 1.05, hl: 1.5, ch: 0.5 },
-    };
-
     obstacles.push({
-      id: idx,
-      type,
-      distanceMeters: dist,
-      lateralOffset: lat,
-      halfWidth: dims[type].hw,
-      halfLength: dims[type].hl,
-      clearanceHeight: dims[type].ch,
+      id: spec.id,
+      type: spec.type,
+      distanceMeters: spec.distanceMeters,
+      lateralOffset: spec.lateralOffset,
+      halfWidth: spec.halfWidth,
+      halfLength: spec.halfLength,
+      clearanceHeight: spec.clearanceHeight,
       mesh,
       hit: false,
       passed: false,
       basePos: worldPos,
       baseRotY: rotY,
     });
-
-    // Place a bonus jumpable puddle right behind every ramp so hitting the ramp clears it!
-    if (type === 'ramp' && dist + 7 < totalLength - 60) {
-      const pDist = dist + 6.5;
-      const pt = THREE.MathUtils.clamp(pDist / totalLength, 0, 1);
-      const pp = curve.getPointAt(pt);
-      const ptTan = curve.getTangentAt(pt).normalize();
-      const pRight = new THREE.Vector3().crossVectors(up, ptTan).normalize();
-      const pRotY = Math.atan2(ptTan.x, ptTan.z);
-      const pMesh = createObstacleMesh('puddle');
-      const pWorld = new THREE.Vector3(
-        pp.x + pRight.x * lat,
-        pp.y + 0.02,
-        pp.z + pRight.z * lat
-      );
-      pMesh.position.copy(pWorld);
-      pMesh.rotation.y = pRotY;
-      group.add(pMesh);
-
-      obstacles.push({
-        id: obsId++,
-        type: 'puddle',
-        distanceMeters: pDist,
-        lateralOffset: lat,
-        halfWidth: 1.55,
-        halfLength: 1.95,
-        clearanceHeight: 0.16,
-        mesh: pMesh,
-        hit: false,
-        passed: false,
-        basePos: pWorld,
-        baseRotY: pRotY,
-      });
-    }
   }
 
   // Reflective roadside highway guideposts along outdoor land routes

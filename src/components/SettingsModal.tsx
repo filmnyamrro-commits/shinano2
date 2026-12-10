@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Bot, Monitor, Music, Users, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Bot, Globe, Monitor, Music, Users, Volume2, VolumeX } from 'lucide-react';
 import { AudioSettings, GraphicsQuality, PlayerMode } from '../types/game';
 
 interface SettingsModalProps {
@@ -8,6 +8,7 @@ interface SettingsModalProps {
   graphicsQuality: GraphicsQuality;
   onChange: (next: AudioSettings) => void;
   onPlayerModeChange: (mode: PlayerMode) => void;
+  onOpenOnlineLobby?: () => void;
   onGraphicsQualityChange: (quality: GraphicsQuality) => void;
   onClose: () => void;
 }
@@ -27,10 +28,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   graphicsQuality,
   onChange,
   onPlayerModeChange,
+  onOpenOnlineLobby,
   onGraphicsQualityChange,
   onClose,
 }) => {
   const is2P = playerMode === '2p';
+  const isOnline = playerMode === 'online';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/78 p-4 sm:p-6">
@@ -98,16 +101,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Race Players
               </span>
               <span className="text-xs font-semibold text-amber-400">
-                {is2P ? '1v1 Boat Only · No AI' : '1 Player · vs 4 AI'}
+                {isOnline
+                  ? 'Online · Real Users'
+                  : is2P
+                    ? '1v1 Boat Only · No AI'
+                    : '1 Player · vs 4 AI'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <button
                 type="button"
                 onClick={() => onPlayerModeChange('1p')}
                 className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
-                  !is2P
+                  playerMode === '1p'
                     ? 'border-amber-400 bg-amber-500/15 text-white'
                     : 'border-white/10 bg-slate-900 text-slate-300 hover:border-white/25 hover:text-white'
                 }`}
@@ -117,7 +124,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   1 Player (vs AI)
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  Race 4 AI rivals in Cycling or F1
+                  Race 4 AI in Cycling or F1
                 </span>
               </button>
 
@@ -132,10 +139,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <span className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
                   <Users className="h-3.5 w-3.5 text-cyan-400" />
-                  1v1 Boat Only (No AI)
+                  1v1 Boat (Local)
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  P1 vs P2 head-to-head in speedboats
+                  Local split-screen speedboats
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenOnlineLobby) {
+                    onOpenOnlineLobby();
+                  } else {
+                    onPlayerModeChange('online');
+                  }
+                }}
+                className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors ${
+                  isOnline
+                    ? 'border-emerald-400 bg-emerald-500/15 text-white'
+                    : 'border-white/10 bg-slate-900 text-slate-300 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
+                  <Globe className="h-3.5 w-3.5 text-emerald-400" />
+                  Online Match
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Race real users live across devices
                 </span>
               </button>
             </div>

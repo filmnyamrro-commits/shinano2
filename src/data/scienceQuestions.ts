@@ -1,4 +1,4 @@
-import { QuizDifficulty, ScienceGrade, ScienceQuestion } from '../types/game';
+import type { QuizDifficulty, ScienceGrade, ScienceQuestion } from '../types/game.ts';
 
 export interface QuizDifficultyConfig {
   id: QuizDifficulty;

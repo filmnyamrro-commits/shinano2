@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, Check, CheckCircle2, Home, Lock, RotateCcw, Sparkles, Trophy, Users, XCircle, Zap } from 'lucide-react';
+import { Award, Check, CheckCircle2, Globe, Home, Lock, RotateCcw, Sparkles, Trophy, Users, XCircle, Zap } from 'lucide-react';
 import { getDifficultyConfig } from '../data/scienceQuestions';
 import { FootballClub, RaceSummary } from '../types/game';
 import { ClubBadge } from './ClubBadge';
@@ -8,6 +8,8 @@ interface FinishScreenProps {
   summary: RaceSummary;
   isBayernLocked?: boolean;
   isUnlockedClubEquipped?: boolean;
+  isOnlineRoomHost?: boolean;
+  onlineRoomCode?: string | null;
   onEquipUnlockedClub?: (club: FootballClub) => void;
   onPlayAgain: () => void;
   onMainMenu: () => void;
@@ -30,11 +32,14 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
   summary,
   isBayernLocked = false,
   isUnlockedClubEquipped = false,
+  isOnlineRoomHost = false,
+  onlineRoomCode = null,
   onEquipUnlockedClub,
   onPlayAgain,
   onMainMenu,
 }) => {
   const is2P = summary.playerMode === '2p' && Boolean(summary.p2Stats);
+  const isOnline = summary.playerMode === 'online';
   const wonRace = summary.completed && summary.position === 1;
 
   if (is2P && summary.p2Stats) {
@@ -290,14 +295,18 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
               <Trophy className="h-6 w-6" />
             </div>
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                {summary.environment.name}
-                {summary.gameMode === 'speedboat'
-                  ? ' · Speedboat 400 km/h'
-                  : summary.gameMode === 'f1'
-                    ? ' · Formula 1 GP'
-                    : ''}{' '}
-                · Grade {summary.grade} · {getDifficultyConfig(summary.difficulty).label}
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-400">
+                {isOnline && <Globe className="h-3.5 w-3.5 text-emerald-400" />}
+                <span>
+                  {isOnline ? `ONLINE ROOM ${onlineRoomCode ?? ''} · ` : ''}
+                  {summary.environment.name}
+                  {summary.gameMode === 'speedboat'
+                    ? ' · Speedboat 400 km/h'
+                    : summary.gameMode === 'f1'
+                      ? ' · Formula 1 GP'
+                      : ''}{' '}
+                  · Grade {summary.grade} · {getDifficultyConfig(summary.difficulty).label}
+                </span>
               </div>
               <h2 className="font-display text-2xl font-bold text-white">
                 {!summary.completed
@@ -355,8 +364,8 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
             </div>
           )}
 
-          {/* Progress toward 3-win Bayern Munich unlock */}
-          {!summary.unlockedClub && isBayernLocked && (() => {
+          {/* Progress toward 3-win Bayern Munich unlock (1P career only) */}
+          {!isOnline && !summary.unlockedClub && isBayernLocked && (() => {
             const wins = summary.winCount ?? 0;
             const req = summary.winsRequiredForBayern ?? 3;
             const remaining = Math.max(0, req - wins);
@@ -426,11 +435,13 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
             <div className="rounded-xl border border-white/10 bg-slate-950/70 p-3.5">
               <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 <span>
-                  {summary.gameMode === 'speedboat'
-                    ? 'Final Offshore Regatta Standings'
-                    : summary.gameMode === 'f1'
-                      ? 'Final Grand Prix Grid'
-                      : 'Final Peloton Standings'}
+                  {isOnline
+                    ? 'Final Online Standings'
+                    : summary.gameMode === 'speedboat'
+                      ? 'Final Offshore Regatta Standings'
+                      : summary.gameMode === 'f1'
+                        ? 'Final Grand Prix Grid'
+                        : 'Final Peloton Standings'}
                 </span>
                 <span>Time / Gap</span>
               </div>
@@ -531,7 +542,11 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-amber-500 text-sm font-bold text-slate-950 transition-colors hover:bg-amber-400"
             >
               <RotateCcw className="h-4 w-4" />
-              PLAY AGAIN
+              {isOnline
+                ? isOnlineRoomHost
+                  ? 'REMATCH IN ROOM'
+                  : 'RETURN TO ROOM'
+                : 'PLAY AGAIN'}
             </button>
 
             <button
@@ -539,7 +554,7 @@ export const FinishScreen: React.FC<FinishScreenProps> = ({
               className="flex h-12 items-center justify-center gap-2 rounded-xl border border-white/15 bg-slate-800 text-sm font-semibold text-white transition-colors hover:bg-slate-700"
             >
               <Home className="h-4 w-4" />
-              MAIN MENU
+              {isOnline ? 'LEAVE ROOM TO MENU' : 'MAIN MENU'}
             </button>
           </div>
         </div>

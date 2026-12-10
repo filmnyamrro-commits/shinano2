@@ -1,9 +1,10 @@
 export type GameMode = 'cycling' | 'f1' | 'speedboat';
-export type PlayerMode = '1p' | '2p';
+export type PlayerMode = '1p' | '2p' | 'online';
 export type GraphicsQuality = 'high' | 'standard';
 
 export type ScreenState =
   | 'menu'
+  | 'online'
   | 'clubs'
   | 'customize'
   | 'environment'

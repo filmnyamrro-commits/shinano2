@@ -24,15 +24,18 @@ import {
   RaceTelemetry,
   ScienceQuestion,
 } from '../types/game';
+import type { OnlinePublicQuestion } from '../types/online';
 import { ClubBadge } from './ClubBadge';
 
 export interface ActiveQuizState {
-  question: ScienceQuestion;
+  question: ScienceQuestion | OnlinePublicQuestion;
   timeRemaining: number;
   maxTime: number;
   selectedOption: number | null;
   status: 'answering' | 'correct' | 'wrong';
   isMeteorCancel?: boolean;
+  resolvedCorrectIndex?: 0 | 1 | 2 | 3;
+  resolvedExplanation?: string;
 }
 
 interface RaceHUDProps {
@@ -44,6 +47,7 @@ interface RaceHUDProps {
   quiz: ActiveQuizState | null;
   quizP2?: ActiveQuizState | null;
   isPaused: boolean;
+  onlineRoomCode?: string | null;
   audioSettings: AudioSettings;
   showTouchControls: boolean;
   onToggleTouchControls: () => void;
@@ -262,47 +266,61 @@ function renderQuizCard(
       </div>
 
       <div className="mt-2 grid grid-cols-1 gap-1">
-        {quiz.question.options.map((opt, idx) => {
-          const isCorrectOpt = idx === quiz.question.correctIndex;
-          const isPicked = idx === quiz.selectedOption;
+        {(() => {
+          const correctIndex =
+            quiz.resolvedCorrectIndex ??
+            ('correctIndex' in quiz.question ? quiz.question.correctIndex : undefined);
+          return quiz.question.options.map((opt, idx) => {
+            const isCorrectOpt = correctIndex !== undefined && idx === correctIndex;
+            const isPicked = idx === quiz.selectedOption;
 
-          let btnClass =
-            'border-white/15 bg-slate-900 text-slate-100 hover:border-amber-400/70 hover:bg-slate-800';
-          if (quiz.status !== 'answering') {
-            if (isCorrectOpt) {
-              btnClass = 'border-emerald-400 bg-emerald-500/25 text-emerald-100';
-            } else if (isPicked && !isCorrectOpt) {
-              btnClass = 'border-rose-400 bg-rose-500/25 text-rose-100';
-            } else {
-              btnClass = 'border-white/10 bg-slate-900/50 text-slate-400';
+            let btnClass =
+              'border-white/15 bg-slate-900 text-slate-100 hover:border-amber-400/70 hover:bg-slate-800';
+            if (quiz.status !== 'answering') {
+              if (isCorrectOpt) {
+                btnClass = 'border-emerald-400 bg-emerald-500/25 text-emerald-100';
+              } else if (isPicked && !isCorrectOpt) {
+                btnClass = 'border-rose-400 bg-rose-500/25 text-rose-100';
+              } else {
+                btnClass = 'border-white/10 bg-slate-900/50 text-slate-400';
+              }
             }
-          }
 
-          return (
-            <button
-              key={idx}
-              disabled={quiz.status !== 'answering'}
-              onClick={() => onAnswer(idx)}
-              className={`flex items-center gap-2 rounded-lg border ${
-                compact ? 'px-2 py-1.5 text-[11px]' : 'px-2.5 py-2 text-xs'
-              } text-left font-semibold transition-colors ${btnClass}`}
-            >
-              <span className="font-mono-tabular flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 text-[11px] font-bold text-amber-400">
-                {keyHints[idx] ?? OPTION_LETTERS[idx]}
-              </span>
-              <span className="leading-snug">{opt}</span>
-            </button>
-          );
-        })}
+            return (
+              <button
+                key={idx}
+                disabled={quiz.status !== 'answering'}
+                onClick={() => onAnswer(idx)}
+                className={`flex items-center gap-2 rounded-lg border ${
+                  compact ? 'px-2 py-1.5 text-[11px]' : 'px-2.5 py-2 text-xs'
+                } text-left font-semibold transition-colors ${btnClass}`}
+              >
+                <span className="font-mono-tabular flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 text-[11px] font-bold text-amber-400">
+                  {keyHints[idx] ?? OPTION_LETTERS[idx]}
+                </span>
+                <span className="leading-snug">{opt}</span>
+              </button>
+            );
+          });
+        })()}
       </div>
 
-      {quiz.status === 'wrong' && (
-        <div className="mt-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2 py-1.5 text-[11px] text-emerald-200">
-          <strong>Answer:</strong> {OPTION_LETTERS[quiz.question.correctIndex]}.{' '}
-          {quiz.question.options[quiz.question.correctIndex]}
-          {!compact && <span className="text-slate-300"> — {quiz.question.explanation}</span>}
-        </div>
-      )}
+      {quiz.status === 'wrong' && (() => {
+        const correctIndex =
+          quiz.resolvedCorrectIndex ??
+          ('correctIndex' in quiz.question ? quiz.question.correctIndex : undefined);
+        const explanation =
+          quiz.resolvedExplanation ??
+          ('explanation' in quiz.question ? quiz.question.explanation : '');
+        if (correctIndex === undefined) return null;
+        return (
+          <div className="mt-1.5 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2 py-1.5 text-[11px] text-emerald-200">
+            <strong>Answer:</strong> {OPTION_LETTERS[correctIndex]}.{' '}
+            {quiz.question.options[correctIndex]}
+            {!compact && explanation && <span className="text-slate-300"> — {explanation}</span>}
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -316,6 +334,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   quiz,
   quizP2,
   isPaused,
+  onlineRoomCode,
   audioSettings,
   showTouchControls,
   onToggleTouchControls,
@@ -331,6 +350,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   const isF1 = gameMode === 'f1';
   const isSpeedboat = gameMode === 'speedboat';
   const is2P = telemetry.playerMode === '2p' && Boolean(telemetry.p2);
+  const isOnline = telemetry.playerMode === 'online';
   const p2 = telemetry.p2;
 
   const remainingMeters = Math.max(0, telemetry.totalDistanceMeters - telemetry.distanceMeters);
@@ -343,9 +363,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
   const pauseOverlay = isPaused && (
     <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-slate-950/80 p-4">
       <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-6 text-center shadow-2xl">
-        <h2 className="font-display text-2xl font-bold text-white">RACE PAUSED</h2>
+        <h2 className="font-display text-2xl font-bold text-white">
+          {isOnline ? 'MATCH MENU' : 'RACE PAUSED'}
+        </h2>
         <p className="mt-1 text-xs text-slate-400">
-          {environment.name} · {remainingMeters}m to finish
+          {isOnline
+            ? `Online race keeps running live · Room ${onlineRoomCode ?? ''}`
+            : `${environment.name} · ${remainingMeters}m to finish`}
         </p>
 
         <div className="mt-5 flex flex-col gap-2.5">
@@ -354,23 +378,25 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
             className="flex h-12 items-center justify-center gap-2 rounded-xl bg-amber-500 text-sm font-bold text-slate-950 hover:bg-amber-400"
           >
             <Play className="h-4 w-4 fill-slate-950" />
-            Resume Race
+            {isOnline ? 'Back to Race' : 'Resume Race'}
           </button>
 
-          <button
-            onClick={onRestart}
-            className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-slate-800 text-sm font-semibold text-white hover:bg-slate-700"
-          >
-            <RotateCcw className="h-4 w-4" />
-            Restart Race
-          </button>
+          {!isOnline && (
+            <button
+              onClick={onRestart}
+              className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-slate-800 text-sm font-semibold text-white hover:bg-slate-700"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Restart Race
+            </button>
+          )}
 
           <button
             onClick={onMainMenu}
             className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-slate-950 text-sm font-semibold text-slate-300 hover:bg-slate-800 hover:text-white"
           >
             <Home className="h-4 w-4" />
-            Main Menu
+            {isOnline ? 'Leave Online Match' : 'Main Menu'}
           </button>
         </div>
       </div>
@@ -788,7 +814,13 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                 </div>
                 <div className="text-[11px] text-slate-400">
                   {environment.name}
-                  {isSpeedboat ? ' · Boat 400' : isF1 ? ' · F1 GP' : ''}
+                  {isOnline
+                    ? ` · ONLINE ${onlineRoomCode ?? ''}`
+                    : isSpeedboat
+                      ? ' · Boat 400'
+                      : isF1
+                        ? ' · F1 GP'
+                        : ''}
                 </div>
               </div>
             </div>
@@ -908,7 +940,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
           {telemetry.standings.length > 0 && !isPaused && (
             <div className="hidden sm:block w-52 rounded-xl border border-white/15 bg-slate-950/88 px-3 py-2.5 shadow-lg">
               <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Race Standings
+                {isOnline ? 'Live Online Standings' : 'Race Standings'}
               </div>
               <div className="space-y-1">
                 {telemetry.standings.map((r) => (
@@ -926,7 +958,7 @@ export const RaceHUD: React.FC<RaceHUDProps> = ({
                         className="h-2.5 w-1.5 shrink-0"
                         style={{ backgroundColor: r.primaryColor }}
                       />
-                      <span className="truncate">{r.shortCode}</span>
+                      <span className="truncate">{isOnline ? r.name : r.shortCode}</span>
                       {r.isPlayer && (
                         <span className="text-[9px] font-semibold text-amber-400">YOU</span>
                       )}

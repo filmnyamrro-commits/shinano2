@@ -1,4 +1,4 @@
-import { FootballClub, LeagueId } from '../types/game';
+import type { FootballClub, LeagueId } from '../types/game.ts';
 
 export const LEAGUE_TABS: { id: LeagueId; label: string }[] = [
   { id: 'all', label: 'All Teams' },

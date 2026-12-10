@@ -1,4 +1,4 @@
-import { EnvironmentConfig, GameMode } from '../types/game';
+import type { EnvironmentConfig, GameMode } from '../types/game.ts';
 
 export const F1_LENGTH_MULTIPLIER = 5.5;
 export const F1_TIME_MULTIPLIER = 1.1;
